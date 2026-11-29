@@ -1,0 +1,37 @@
+# Typecheck Expo web app on push/PR.
+name: Frontend CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'feature/**'
+      - dev_nagesh
+    paths-ignore:
+      - '**.md'
+      - 'deploy/**'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'deploy/**'
+
+concurrency:
+  group: frontend-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    name: TypeScript (tsc --noEmit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck

@@ -16,6 +16,7 @@ interface ModuleOptionProps {
   accessibilityLabel?: string;
   showChevron?: boolean;
   trailingContent?: ReactNode;
+  disabled?: boolean;
 }
 
 export function ModuleOption({
@@ -28,6 +29,7 @@ export function ModuleOption({
   accessibilityLabel = title,
   showChevron = true,
   trailingContent,
+  disabled = false,
 }: ModuleOptionProps) {
   const { t } = useLanguage();
   const { colors } = useAppTheme();
@@ -35,7 +37,9 @@ export function ModuleOption({
     <Pressable
       accessibilityLabel={t(accessibilityLabel)}
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
       className="cursor-pointer hover:bg-slate-50 active:bg-green-50 focus-visible:ring-2 focus-visible:ring-accent"
+      disabled={disabled}
       onPress={onPress}
       style={{
         minHeight: 72,
@@ -47,6 +51,7 @@ export function ModuleOption({
         backgroundColor: colors.card,
         paddingHorizontal: 12,
         paddingVertical: 10,
+        opacity: disabled ? 0.5 : 1,
       }}
     >
       <View

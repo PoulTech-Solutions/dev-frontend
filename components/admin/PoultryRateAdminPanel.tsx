@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
   ActivityIndicator,
   Modal,
@@ -13,11 +13,13 @@ import {
 import { FormModal } from "../ui/FormModal";
 import { RateTicker } from "../ui/RateTicker";
 import {
+  useAdminDistrictHubs,
   useMarketDashboard,
   useMarketZones,
   usePoultryRates,
   useUpsertPoultryRates,
 } from "../../hooks/useMarketDashboard";
+import { districtHubOptionKey, type AdminDistrictHubItem } from "../../services/marketService";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
 import { getApiErrorMessage } from "../../utils/apiErrors";
@@ -67,6 +69,243 @@ function RateField({
         }}
         value={value}
       />
+    </View>
+  );
+}
+
+type DistrictOption = { value: string; label: string; subtitle: string; hub: string };
+
+function districtOptionsFromItems(items: AdminDistrictHubItem[]): DistrictOption[] {
+  return items.map((item) => ({
+    value: districtHubOptionKey(item.state, item.district),
+    label: item.district,
+    subtitle: `${item.state} · Hub: ${item.hub}`,
+    hub: item.hub,
+  }));
+}
+
+function DistrictHubSearchableSelect({
+  label,
+  value,
+  placeholder,
+  disabled,
+  seedHub,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  placeholder: string;
+  disabled?: boolean;
+  seedHub?: string;
+  onChange: (districtKey: string, hub: string) => void;
+}) {
+  const { colors } = useAppTheme();
+  const { t } = useLanguage();
+  const triggerRef = useRef<View>(null);
+  const [menuBox, setMenuBox] = useState<LayoutRectangle | null>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [debouncedQ, setDebouncedQ] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [options, setOptions] = useState<DistrictOption[]>([]);
+  const [pinned, setPinned] = useState<DistrictOption | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(query.trim()), 280);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    if (open) setOffset(0);
+  }, [debouncedQ, open]);
+
+  const catalogQuery = useAdminDistrictHubs(
+    { q: debouncedQ || undefined, limit: 50, offset },
+    open,
+  );
+
+  const seedQuery = useAdminDistrictHubs(
+    { hub: seedHub, limit: 20 },
+    Boolean(seedHub) && !value,
+  );
+
+  useEffect(() => {
+    if (!catalogQuery.data) return;
+    const next = districtOptionsFromItems(catalogQuery.data.items);
+    setOptions((prev) => (offset === 0 ? next : [...prev, ...next]));
+  }, [catalogQuery.data, offset]);
+
+  const mergeSeed = useCallback(() => {
+    if (!seedQuery.data?.items.length || value) return;
+    const seeded = districtOptionsFromItems(seedQuery.data.items);
+    const preferred =
+      seeded.find((item) => item.hub === seedHub) ?? seeded[0];
+    if (preferred) {
+      setPinned(preferred);
+      onChange(preferred.value, preferred.hub);
+    }
+  }, [onChange, seedHub, seedQuery.data?.items, value]);
+
+  useEffect(() => {
+    mergeSeed();
+  }, [mergeSeed]);
+
+  const selected = pinned ?? options.find((item) => item.value === value);
+
+  const openMenu = () => {
+    if (disabled) return;
+    triggerRef.current?.measureInWindow((x, y, width, height) => {
+      setMenuBox({ x, y, width, height });
+      setQuery("");
+      setOffset(0);
+      setOptions([]);
+      setOpen(true);
+    });
+  };
+
+  const closeMenu = () => {
+    setOpen(false);
+    setMenuBox(null);
+    setQuery("");
+  };
+
+  const loadMore = () => {
+    if (catalogQuery.data?.has_more) setOffset((prev) => prev + (catalogQuery.data?.limit ?? 50));
+  };
+
+  return (
+    <View style={{ flex: 1, minWidth: 200 }}>
+      <Text style={{ color: colors.muted, fontFamily: SEMIBOLD, fontSize: 11, marginBottom: 6, textTransform: "uppercase" }}>
+        {label}
+      </Text>
+      <View ref={triggerRef} collapsable={false}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open, disabled: Boolean(disabled) }}
+          disabled={disabled}
+          onPress={() => {
+            if (open) closeMenu();
+            else openMenu();
+          }}
+          style={{
+            minHeight: 44,
+            flexDirection: "row",
+            alignItems: "center",
+            borderWidth: 1,
+            borderColor: open ? "#86EFAC" : colors.line,
+            borderRadius: 10,
+            backgroundColor: disabled ? colors.cardSoft : "#FFFFFF",
+            paddingHorizontal: 12,
+            opacity: disabled ? 0.65 : 1,
+          }}
+        >
+          <View style={{ flex: 1 }}>
+            <Text numberOfLines={1} style={{ color: colors.ink, fontFamily: SEMIBOLD, fontSize: 13 }}>
+              {selected?.label || placeholder}
+            </Text>
+            {selected?.subtitle ? (
+              <Text numberOfLines={2} style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
+                {selected.subtitle}
+              </Text>
+            ) : null}
+          </View>
+          <Ionicons color={colors.muted} name={open ? "chevron-up" : "chevron-down"} size={16} />
+        </Pressable>
+      </View>
+
+      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+        <View style={{ flex: 1 }}>
+          <Pressable
+            accessibilityLabel={t("Close")}
+            accessibilityRole="button"
+            onPress={closeMenu}
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          />
+          {menuBox ? (
+            <View
+              style={{
+                position: "absolute",
+                top: menuBox.y + menuBox.height + 4,
+                left: menuBox.x,
+                width: Math.max(menuBox.width, 280),
+                maxHeight: 320,
+                borderWidth: 1,
+                borderColor: colors.line,
+                borderRadius: 12,
+                backgroundColor: colors.card,
+                overflow: "hidden",
+                elevation: 12,
+                shadowColor: "#0F172A",
+                shadowOpacity: 0.2,
+                shadowRadius: 16,
+                shadowOffset: { width: 0, height: 8 },
+              }}
+            >
+              <TextInput
+                autoFocus
+                onChangeText={setQuery}
+                placeholder={t("Search district or state")}
+                placeholderTextColor={colors.muted}
+                style={{
+                  borderBottomWidth: 1,
+                  borderBottomColor: colors.line,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  color: colors.ink,
+                  fontFamily: SEMIBOLD,
+                  fontSize: 13,
+                }}
+                value={query}
+              />
+              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: 240 }}>
+                {catalogQuery.isPending && !options.length ? (
+                  <View style={{ padding: 16, alignItems: "center" }}>
+                    <ActivityIndicator color={colors.accent} />
+                  </View>
+                ) : null}
+                {options.map((item) => {
+                  const active = item.value === value;
+                  return (
+                    <Pressable
+                      key={item.value}
+                      onPress={() => {
+                        setPinned(item);
+                        onChange(item.value, item.hub);
+                        closeMenu();
+                      }}
+                      style={{
+                        paddingHorizontal: 12,
+                        paddingVertical: 10,
+                        backgroundColor: active ? "#ECFDF5" : "transparent",
+                      }}
+                    >
+                      <Text style={{ color: colors.ink, fontFamily: active ? BOLD : SEMIBOLD, fontSize: 13 }}>
+                        {item.label}
+                      </Text>
+                      <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
+                        {item.subtitle}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+                {catalogQuery.data?.has_more ? (
+                  <Pressable
+                    onPress={loadMore}
+                    style={{ padding: 12, alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line }}
+                  >
+                    <Text style={{ color: colors.accent, fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Load more")}</Text>
+                  </Pressable>
+                ) : null}
+                {!catalogQuery.isPending && !options.length ? (
+                  <Text style={{ padding: 14, color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+                    {t("No districts match. Try another search.")}
+                  </Text>
+                ) : null}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -256,10 +495,10 @@ export function PoultryRateAdminPanel() {
   const defaultZone =
     dashboardQuery.data?.metadata?.selected_zone ?? zonesQuery.data?.default_zone ?? "";
 
-  const [liveZone, setLiveZone] = useState("");
+  const [districtKey, setDistrictKey] = useState("");
+  const [hubZone, setHubZone] = useState("");
   const [liveOpen, setLiveOpen] = useState(true);
   const [manualOpen, setManualOpen] = useState(false);
-  const [zone, setZone] = useState("");
   const [product, setProduct] = useState<ProductId>("culls");
   const [today, setToday] = useState("");
   const [yesterday, setYesterday] = useState("");
@@ -268,16 +507,11 @@ export function PoultryRateAdminPanel() {
   const [saved, setSaved] = useState(false);
   const [savedCount, setSavedCount] = useState(1);
 
-  const activeLiveZone = liveZone || defaultZone;
-  const activeZone = zone || defaultZone;
-  const liveDashboard = useMarketDashboard(activeLiveZone || null, Boolean(activeLiveZone));
-  const currentQuery = usePoultryRates(product, activeZone || null, manualOpen && Boolean(activeZone));
-
-  useEffect(() => {
-    if (!defaultZone) return;
-    if (!liveZone) setLiveZone(defaultZone);
-    if (!zone) setZone(defaultZone);
-  }, [defaultZone, liveZone, zone]);
+  const activeHub = (hubZone || defaultZone || "").trim();
+  /** NECC hub used for poultry API (manual modal labels). */
+  const selectedHubLabel = activeHub || "—";
+  const liveDashboard = useMarketDashboard(activeHub || null, Boolean(activeHub));
+  const currentQuery = usePoultryRates(product, activeHub || null, manualOpen && Boolean(activeHub));
 
   useEffect(() => {
     if (!manualOpen) return;
@@ -292,16 +526,13 @@ export function PoultryRateAdminPanel() {
   const yesterdayEditable = currentQuery.data?.yesterday_editable !== false;
   const tomorrowEditable = currentQuery.data?.tomorrow_editable !== false;
 
-  const cities = Array.isArray(zonesQuery.data?.zones) ? zonesQuery.data.zones : [];
-  const hubOptions = useMemo(
-    () =>
-      cities.map((item) => ({
-        value: item.name,
-        label: item.name,
-        subtitle: item.state ?? undefined,
-      })),
-    [cities],
-  );
+  const hubCount = Array.isArray(zonesQuery.data?.zones) ? zonesQuery.data.zones.length : 0;
+
+  const pickDistrict = (key: string, hub: string) => {
+    setDistrictKey(key);
+    setHubZone(hub);
+    setSaved(false);
+  };
 
   const productOptions = useMemo(
     () => [
@@ -343,7 +574,7 @@ export function PoultryRateAdminPanel() {
   };
 
   const canSubmit =
-    Boolean(activeZone) &&
+    Boolean(activeHub) &&
     ((todayEditable && today.trim()) ||
       (yesterdayEditable && yesterday.trim()) ||
       (tomorrowEditable && tomorrow.trim()));
@@ -351,12 +582,11 @@ export function PoultryRateAdminPanel() {
   const openManual = () => {
     setSaved(false);
     setApplyAllZones(false);
-    setZone(activeLiveZone || defaultZone);
     setManualOpen(true);
   };
 
   const submit = () => {
-    if (!activeZone) return;
+    if (!activeHub) return;
     const payload: {
       product: ProductId;
       zone: string;
@@ -364,7 +594,7 @@ export function PoultryRateAdminPanel() {
       yesterday?: string;
       tomorrow?: string;
       apply_all_zones?: boolean;
-    } = { product, zone: activeZone, apply_all_zones: applyAllZones };
+    } = { product, zone: activeHub, apply_all_zones: applyAllZones };
     if (todayEditable && today.trim()) payload.today = today.trim();
     if (yesterdayEditable && yesterday.trim()) payload.yesterday = yesterday.trim();
     if (tomorrowEditable && tomorrow.trim()) payload.tomorrow = tomorrow.trim();
@@ -372,7 +602,7 @@ export function PoultryRateAdminPanel() {
     setSaved(false);
     upsertMutation.mutate(payload, {
       onSuccess: (result) => {
-        setSavedCount(result.zones_updated ?? (applyAllZones ? Math.max(cities.length, 1) : 1));
+        setSavedCount(result.zones_updated ?? (applyAllZones ? Math.max(hubCount, 1) : 1));
         setSaved(true);
         void liveDashboard.refetch();
       },
@@ -431,12 +661,13 @@ export function PoultryRateAdminPanel() {
 
         {liveOpen ? (
           <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 12 }}>
-            <SearchableSelect
-              label={t("Market hub")}
-              value={activeLiveZone}
-              placeholder={t("Select hub")}
-              options={hubOptions}
-              onChange={(next) => setLiveZone(next)}
+            <DistrictHubSearchableSelect
+              disabled={false}
+              label={t("District")}
+              placeholder={t("Select district")}
+              seedHub={defaultZone || undefined}
+              value={districtKey}
+              onChange={pickDistrict}
             />
 
             {liveDashboard.isLoading ? <ActivityIndicator color={colors.accent} /> : null}
@@ -542,16 +773,13 @@ export function PoultryRateAdminPanel() {
       >
         <View style={{ gap: 14 }}>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>
-            <SearchableSelect
-              label={t("Market hub")}
-              value={activeZone}
-              placeholder={t("Select hub")}
-              options={hubOptions}
+            <DistrictHubSearchableSelect
               disabled={applyAllZones}
-              onChange={(next) => {
-                setZone(next);
-                setSaved(false);
-              }}
+              label={t("District")}
+              placeholder={t("Select district")}
+              seedHub={defaultZone || undefined}
+              value={districtKey}
+              onChange={pickDistrict}
             />
             <SearchableSelect
               label={t("Product")}
@@ -596,7 +824,7 @@ export function PoultryRateAdminPanel() {
             }}
           >
             <Text style={{ color: colors.ink, fontFamily: SEMIBOLD, fontSize: 13 }}>
-              {t("Rates")} · {applyAllZones ? t("All hubs") : activeZone || "—"}
+              {t("Rates")} · {applyAllZones ? t("All hubs") : selectedHubLabel}
             </Text>
             {currentQuery.isLoading ? <ActivityIndicator color={colors.accent} /> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12 }}>

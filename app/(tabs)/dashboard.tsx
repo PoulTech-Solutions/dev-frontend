@@ -15,7 +15,7 @@ import { MainCard } from "../../components/ui/MainCard";
 import { pageToneColor, SectionTitle, type CardTone } from "../../components/ui/SectionTitle";
 import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
-import { useMarketDashboard } from "../../hooks/useMarketDashboard";
+import { marketIstToday, useMarketDashboard, usePoultrySheet } from "../../hooks/useMarketDashboard";
 import { useMarketDemoMode } from "../../hooks/useMarketDemoMode";
 import {
   loadFarms,
@@ -25,6 +25,7 @@ import {
   type SavedFarm,
 } from "../../services/localRecords";
 import { loadMitraFarms } from "../../services/mitraFarmAdapter";
+import { canReadMitra, isInternalAccount } from "../../utils/permissions";
 import { latestFlockSize } from "../../utils/farmRecordCalc";
 import {
   rateDelta,
@@ -38,7 +39,11 @@ import { firstName } from "../../utils/displayName";
 import { useLanguage } from "../../utils/i18n";
 import { getApiErrorCode, getApiErrorMessage } from "../../utils/apiErrors";
 import {
+  hasPoultryCalendarHint,
+  hubHasPoultryProduct,
   isLiveMarketRateId,
+  poultryCalendarTriplet,
+  shouldShowMarketTriplet,
   MARKET_RATE_LAYOUT,
   mergeLiveMarketRates,
   parseMarketAmount,
@@ -134,11 +139,16 @@ export default function DashboardScreen() {
   const materialsBeside = width >= 860;
   const contentWidth = Math.min(Math.max(0, width - pagePadding * 2), 1180);
   const helloName = firstName(user?.name) || t("farmer");
+  const showOwnerMitra =
+    !demoMode &&
+    Boolean(user?.id) &&
+    !isInternalAccount(user?.backendRole) &&
+    canReadMitra(user?.backendRole, user?.permissions, user?.mitraPurchased !== false);
 
   useFocusEffect(
     useCallback(() => {
       if (!demoMode) void marketQuery.refetch();
-      if (!user?.id || user.role === "admin") return;
+      if (!user?.id || !showOwnerMitra) return;
       let active = true;
       const refresh = () => {
         if (!demoMode) {
@@ -173,7 +183,7 @@ export default function DashboardScreen() {
         active = false;
         unsubscribe();
       };
-    }, [user?.id, user?.role, demoMode, marketQuery.refetch]),
+    }, [demoMode, marketQuery.refetch, showOwnerMitra, user?.id]),
   );
 
   const marketErrorCode = getApiErrorCode(marketQuery.error);
@@ -196,6 +206,24 @@ export default function DashboardScreen() {
 
   const liveZone =
     marketQuery.data?.metadata?.resolved_zone ?? marketQuery.data?.metadata?.selected_zone ?? null;
+  const istCalendar = marketIstToday();
+  const hubForSheets = !demoMode ? liveZone : null;
+  const cullsSheetQuery = usePoultrySheet(
+    "culls",
+    hubForSheets,
+    istCalendar.year,
+    istCalendar.month,
+    Boolean(hubForSheets),
+    { triplet: true },
+  );
+  const broilersSheetQuery = usePoultrySheet(
+    "broilers",
+    hubForSheets,
+    istCalendar.year,
+    istCalendar.month,
+    Boolean(hubForSheets),
+    { triplet: true },
+  );
 
   const tickerItems = useMemo(() => {
     if (!demoMode) {
@@ -312,7 +340,11 @@ export default function DashboardScreen() {
               void (async () => {
                 const { ensureFreshAccessToken } = await import("../../services/api");
                 await ensureFreshAccessToken();
-                await marketQuery.refetch();
+                await Promise.all([
+                  marketQuery.refetch(),
+                  cullsSheetQuery.refetch(),
+                  broilersSheetQuery.refetch(),
+                ]);
               })();
             }}
           />
@@ -396,17 +428,45 @@ export default function DashboardScreen() {
             <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
               {RATE_CARDS.map((card) => {
                 const rate = rates.find((item) => item.id === card.id);
-                const yesterday = parseMarketAmount(rate?.previousValue);
-                const today = parseMarketAmount(rate?.value);
-                const tomorrow = parseMarketAmount(rate?.nextValue);
+                const poultrySheet =
+                  card.id === "culls"
+                    ? cullsSheetQuery.data
+                    : card.id === "broilers"
+                      ? broilersSheetQuery.data
+                      : undefined;
+                const poultryTrip =
+                  card.id === "culls" || card.id === "broilers"
+                    ? poultryCalendarTriplet(poultrySheet, istCalendar.day)
+                    : null;
+                const yesterday =
+                  poultryTrip?.yesterday ?? parseMarketAmount(rate?.previousValue);
+                const today = poultryTrip?.today ?? parseMarketAmount(rate?.value);
+                const tomorrow = poultryTrip?.tomorrow ?? parseMarketAmount(rate?.nextValue);
                 const monthDelta = rate ? rateDelta(rate.month) : 0;
                 const yearDelta = rate ? rateDelta(rate.year) : 0;
-                const isLiveRate = isLiveMarketRateId(card.id, demoMode, marketQuery.data);
+                const poultryHubLive =
+                  card.id === "culls" || card.id === "broilers"
+                    ? hubHasPoultryProduct(card.id, marketQuery.data, poultrySheet) ||
+                      hasPoultryCalendarHint(rate)
+                    : false;
+                const isLiveRate =
+                  card.id === "eggs"
+                    ? isLiveMarketRateId(card.id, demoMode, marketQuery.data)
+                    : card.id === "culls" || card.id === "broilers"
+                      ? poultryHubLive
+                      : isLiveMarketRateId(card.id, demoMode, marketQuery.data);
                 const rateUnavailable =
                   !demoMode &&
-                  (card.id === "eggs" || card.id === "culls" || card.id === "broilers") &&
+                  (card.id === "eggs" ||
+                    ((card.id === "culls" || card.id === "broilers") && !poultryHubLive)) &&
                   !isLiveRate &&
                   !marketLoading;
+                const showTripletRow =
+                  card.id === "culls" || card.id === "broilers"
+                    ? !demoMode && Boolean(marketQuery.isSuccess) && !marketSyncMissing
+                    : rate &&
+                      !rateUnavailable &&
+                      shouldShowMarketTriplet(card.id, demoMode, marketQuery.data, rate, { poultrySheet });
                 return (
                   <View
                     key={card.id}
@@ -502,7 +562,7 @@ export default function DashboardScreen() {
                       </View>
 
                       <View style={{ padding: 12 }}>
-                        {rate && !rateUnavailable && today !== null ? (
+                        {showTripletRow ? (
                           <View style={{ flexDirection: "row", gap: 8 }}>
                             {(
                               [
@@ -510,12 +570,16 @@ export default function DashboardScreen() {
                                 [
                                   "Today",
                                   today,
-                                  quoteColor(today, yesterday ?? today, theme.ink),
+                                  today !== null
+                                    ? quoteColor(today, yesterday ?? today, theme.ink)
+                                    : theme.muted,
                                 ] as const,
                                 [
                                   "Tomorrow",
                                   tomorrow,
-                                  tomorrow !== null ? quoteColor(tomorrow, today, theme.ink) : theme.muted,
+                                  tomorrow !== null && today !== null
+                                    ? quoteColor(tomorrow, today, theme.ink)
+                                    : theme.muted,
                                 ] as const,
                               ]
                             ).map(([label, amount, color]) => (
@@ -591,6 +655,7 @@ export default function DashboardScreen() {
                 gap: 18,
               }}
             >
+              {showOwnerMitra ? (
               <SectionCard title="Farm Mitra" subtitle="Your farm records and daily flock tools" tone="navy">
                 <View style={{ gap: 12 }}>
                   {/* Billing — separate module */}
@@ -763,6 +828,7 @@ export default function DashboardScreen() {
                   </View>
                 </View>
               </SectionCard>
+              ) : null}
 
               <SectionCard title="Services" subtitle="Now it is easy to find services for your poultry farm" tone="teal">
                 {servicesGrid}

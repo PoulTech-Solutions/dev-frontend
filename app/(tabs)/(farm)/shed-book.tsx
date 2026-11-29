@@ -18,8 +18,11 @@ import {
   saveMitraFlockSetup,
 } from "../../../services/mitraFarmAdapter";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
+import { deleteFarmUnit } from "../../../services/mitraService";
 import { useAuthStore } from "../../../store/useAuthStore";
-import { getApiErrorMessage } from "../../../utils/apiErrors";
+import { getApiErrorMessage, formatMitraUserMessage } from "../../../utils/apiErrors";
+import { confirmDestructive } from "../../../utils/confirmDialog";
+import { canWriteMitra } from "../../../utils/permissions";
 import {
   buildDailyRecord,
   calcEggNumbers,
@@ -149,8 +152,11 @@ export default function ShedBookScreen() {
   const { colors, isDark } = useAppTheme();
   const pageBg = pageToneColor("green", isDark, colors.page);
   const { t, n } = useLanguage();
-  const userId = useAuthStore((state) => state.user?.id);
+  const user = useAuthStore((state) => state.user);
+  const userId = user?.id;
   const liveApi = useLiveMarketApiEnabled();
+  const mitraPurchased = user?.mitraPurchased !== false;
+  const mitraWrite = canWriteMitra(user?.backendRole, user?.permissions, mitraPurchased);
   const unitId = params.farmId || params.shedId || "";
   const [farm, setFarm] = useState<SavedFarm | null>(null);
   const [shed, setShed] = useState<SavedShed | null>(null);
@@ -389,8 +395,36 @@ export default function ShedBookScreen() {
     }
   };
 
+  const removeFarmUnit = () => {
+    if (!farm || !liveApi || !mitraWrite) return;
+    void (async () => {
+      const ok = await confirmDestructive({
+        title: t("Remove farm unit?"),
+        message: t(
+          "This hides the unit from your list. Daily records and billing stay stored for 30 days — restore from Recently removed if you change your mind.",
+        ),
+        confirmLabel: t("Remove"),
+        cancelLabel: t("Cancel"),
+      });
+      if (!ok) return;
+      try {
+        await deleteFarmUnit(farm.id);
+        goFarmMitra();
+      } catch (err) {
+        setMessage(formatMitraUserMessage(err, t));
+      }
+    })();
+  };
+
   const deleteEntry = async (record: ShedDailyRecord) => {
     if (!farm || !shed) return;
+    const ok = await confirmDestructive({
+      title: t("Delete daily record?"),
+      message: t("This day will be removed from the record book."),
+      confirmLabel: t("Delete"),
+      cancelLabel: t("Cancel"),
+    });
+    if (!ok) return;
     try {
       if (liveApi) {
         const saved = await removeMitraDailyEntry(unitId || farm.id, record.id);
@@ -649,6 +683,27 @@ export default function ShedBookScreen() {
               </Pressable>
             }
           />
+
+          {liveApi && mitraWrite ? (
+            <Pressable
+              onPress={removeFarmUnit}
+              style={{
+                marginBottom: 14,
+                minHeight: 44,
+                flexDirection: "row",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 8,
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: "#FECACA",
+                backgroundColor: "#FEF2F2",
+              }}
+            >
+              <Ionicons color="#B91C1C" name="trash-outline" size={18} />
+              <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{t("Remove farm unit")}</Text>
+            </Pressable>
+          ) : null}
 
           <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 16, backgroundColor: colors.card, padding: 14, marginBottom: 14 }}>
             <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 10 }}>

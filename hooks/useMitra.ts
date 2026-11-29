@@ -8,6 +8,7 @@ import {
   fetchProfitSummary,
   listBillingSales,
   listExpenses,
+  listFarmTypes,
   listFarmUnits,
   type BillingSaleCreateRequest,
   type FarmUnitCreateRequest,
@@ -30,6 +31,15 @@ export function useMitraDashboard(_enabled = false) {
 }
 
 /** Owner Mitra API hooks (units, billing, expenses, profit). */
+export function useMitraFarmTypes(enabled = true) {
+  return useQuery({
+    queryKey: ["mitra", "farm-types"],
+    queryFn: listFarmTypes,
+    enabled,
+    staleTime: 60 * 60 * 1000,
+  });
+}
+
 export function useMitraUnits(enabled = true) {
   const live = useLiveMarketApiEnabled(enabled);
   return useQuery({

@@ -207,9 +207,24 @@ export function summarizeUnitsAsPortfolio(units: FarmUnit[], books?: Map<string,
   };
 }
 
-export async function loadMitraFarms(): Promise<SavedFarm[]> {
+export type MitraFarmsLoaded = {
+  farms: SavedFarm[];
+  total: number;
+  maxUnits: number;
+};
+
+export async function loadMitraFarmsWithMeta(): Promise<MitraFarmsLoaded> {
   const listed = await listFarmUnits();
-  return listed.items.map((unit) => unitToSavedFarm(unit));
+  return {
+    farms: listed.items.map((unit) => unitToSavedFarm(unit)),
+    total: listed.total,
+    maxUnits: listed.max_units,
+  };
+}
+
+export async function loadMitraFarms(): Promise<SavedFarm[]> {
+  const { farms } = await loadMitraFarmsWithMeta();
+  return farms;
 }
 
 export async function loadMitraFarmShed(
@@ -225,24 +240,31 @@ export async function loadMitraFarmShed(
 export async function createMitraFarmUnit(input: {
   name: string;
   place?: string;
-  farm_type?: FarmUnitType;
+  farm_type: FarmUnitType;
   contact_phone: string;
   state: string;
   district: string;
+  tehsil?: string;
   village_city?: string;
   pincode?: string;
+  address_line1?: string;
   birds_placed?: number;
   hatch_date?: string;
   proprietor?: string;
 }): Promise<SavedFarm> {
+  if (!input.farm_type) {
+    throw new Error("Farm type is required");
+  }
   const body: FarmUnitCreateRequest = {
     name: input.name.trim(),
-    farm_type: input.farm_type ?? "layer",
+    farm_type: input.farm_type,
     contact_phone: input.contact_phone.trim(),
     state: input.state.trim(),
     district: input.district.trim(),
+    tehsil: input.tehsil?.trim() || null,
     village_city: input.village_city?.trim() || input.place?.trim() || null,
     pincode: input.pincode?.trim() || null,
+    address_line1: input.address_line1?.trim() || null,
     birds_placed: input.birds_placed ?? null,
     hatch_date: input.hatch_date || null,
     proprietor: input.proprietor?.trim() || null,

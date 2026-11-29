@@ -14,10 +14,17 @@ export function mapProfileToAuthUser(profile: Record<string, unknown>): AuthUser
   const last = String(profile.last_name ?? "").trim();
   const name = [first, last].filter(Boolean).join(" ") || String(profile.email ?? "User");
   const backendRole = String(profile.role ?? "user");
+  const permsRaw = profile.permissions;
+  const permissions = Array.isArray(permsRaw)
+    ? permsRaw.map((p) => String(p)).filter(Boolean)
+    : undefined;
+  const mitraPurchased = profile.mitra_purchased !== false;
   return {
     id: String(profile.user_id ?? profile.id ?? ""),
     name,
     backendRole,
+    permissions,
+    mitraPurchased,
     email: profile.email ? String(profile.email) : undefined,
     phone: profile.phone ? String(profile.phone) : undefined,
     city: profile.village_city ? String(profile.village_city) : undefined,

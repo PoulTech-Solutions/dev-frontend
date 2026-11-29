@@ -19,8 +19,12 @@ import { getApiErrorCode, getApiErrorMessage } from "../../utils/apiErrors";
 import { ApiConfigBanner } from "../../components/market/ApiConfigBanner";
 import {
   hasDynamicMarketValue,
+  hasMarketRateCard,
+  hasPoultryCalendarHint,
   MARKET_RATE_LAYOUT,
   mergeLiveMarketRates,
+  parseMarketAmount,
+  shouldShowMarketTriplet,
 } from "../../utils/marketRates";
 
 const RATE_CATEGORIES = [
@@ -136,6 +140,8 @@ export default function MarketUpdatesScreen() {
             {visibleCategories.map((item) => {
               const rate = rates.find((entry) => entry.id === item.id);
               const hasValue = hasDynamicMarketValue(rate);
+              const hubHasCard = hasMarketRateCard(item.id, marketQuery.data);
+              const partialPoultry = !hasValue && hubHasCard && hasPoultryCalendarHint(rate);
               return (
                 <View key={item.title} style={{ width: width >= 760 ? "48.5%" : "100%" }}>
                   <ModuleOption
@@ -147,11 +153,13 @@ export default function MarketUpdatesScreen() {
                     subtitle={
                       hasValue
                         ? `Now ₹${rate?.value} · Prev ₹${rate?.previousValue || "—"}`
-                        : t("Rates will appear when market data is connected.")
+                        : partialPoultry
+                          ? t("Tap for calendar rates — today may be N/A until staff update.")
+                          : t("Rates will appear when market data is connected.")
                     }
                     showChevron={false}
                     trailingContent={
-                      rate && hasValue ? (
+                      rate && (hasValue || partialPoultry) ? (
                         <View style={{ minWidth: 76, alignItems: "flex-end", marginLeft: 6 }}>
                           <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
                             ₹{rate.value}
@@ -167,7 +175,11 @@ export default function MarketUpdatesScreen() {
             })}
           </View>
           <View style={{ marginTop: 20 }}>
-            {selected && selectedRate && selectedRate.value ? (
+            {selected &&
+            selectedRate &&
+            (demoMode
+              ? selectedRate.value
+              : shouldShowMarketTriplet(selected.id, demoMode, marketQuery.data, selectedRate)) ? (
               <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 20, backgroundColor: colors.card, padding: 18 }}>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <View style={{ width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: selected.background }}>
@@ -182,14 +194,18 @@ export default function MarketUpdatesScreen() {
                   <View style={{ flex: 1, borderRadius: 15, backgroundColor: colors.cardSoft, padding: 14 }}>
                     <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>{t("Latest rate")}</Text>
                     <Text style={{ marginTop: 4, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 24 }}>
-                      ₹{selectedRate.value}
+                      {parseMarketAmount(selectedRate.value) !== null
+                        ? `₹${selectedRate.value}`
+                        : t("N/A")}
                     </Text>
                     <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>{selectedRate.unit}</Text>
                   </View>
                   <View style={{ flex: 1, borderRadius: 15, backgroundColor: colors.cardSoft, padding: 14 }}>
                     <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>{t("Previous rate")}</Text>
                     <Text style={{ marginTop: 4, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 20 }}>
-                      ₹{selectedRate.previousValue}
+                      {parseMarketAmount(selectedRate.previousValue) !== null
+                        ? `₹${selectedRate.previousValue}`
+                        : t("N/A")}
                     </Text>
                     <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>{selectedRate.unit}</Text>
                   </View>

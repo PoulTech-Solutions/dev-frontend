@@ -180,6 +180,16 @@ export interface HatcheryBatch {
   updated_at: string;
 }
 
+export interface FarmTypeListResponse {
+  items: Array<{ value: FarmUnitType; supports_daily_records: boolean }>;
+  max_units_per_owner: number;
+}
+
+export async function listFarmTypes(): Promise<FarmTypeListResponse> {
+  const { data } = await api.get<FarmTypeListResponse>("/mitra/farm-types");
+  return data;
+}
+
 export async function listFarmUnits(): Promise<FarmUnitListResponse> {
   const { data } = await api.get<FarmUnitListResponse>("/mitra/units");
   return data;
@@ -202,6 +212,30 @@ export async function updateFarmUnit(unitId: string, body: FarmUnitUpdateRequest
 
 export async function deleteFarmUnit(unitId: string): Promise<void> {
   await api.delete(`/mitra/units/${unitId}`);
+}
+
+export interface FarmUnitTrashItem extends FarmUnit {
+  deleted_at: string;
+  restore_until: string;
+}
+
+export interface FarmUnitTrashListResponse {
+  items: FarmUnitTrashItem[];
+  restore_days: number;
+}
+
+export async function listTrashedFarmUnits(): Promise<FarmUnitTrashListResponse> {
+  const { data } = await api.get<FarmUnitTrashListResponse>("/mitra/units/trash");
+  return data;
+}
+
+export async function restoreFarmUnit(unitId: string): Promise<FarmUnit> {
+  const { data } = await api.post<FarmUnit>(`/mitra/units/${unitId}/restore`);
+  return data;
+}
+
+export async function purgeFarmUnit(unitId: string): Promise<void> {
+  await api.delete(`/mitra/units/${unitId}/purge`);
 }
 
 export async function listDailyRecords(

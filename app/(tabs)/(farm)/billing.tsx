@@ -23,7 +23,8 @@ import {
   saveInvoice,
   type InvoiceRecord,
 } from "../../../services/invoiceStorage";
-import { getApiErrorMessage } from "../../../utils/apiErrors";
+import { formatMitraUserMessage, getApiErrorMessage } from "../../../utils/apiErrors";
+import { canReadMitra, canWriteMitra } from "../../../utils/permissions";
 import type { InvoiceItem } from "../../../utils/invoiceTypes";
 import {
   generateInvoicePdf,
@@ -109,15 +110,18 @@ export default function BillingScreen() {
   const contentWidth = Math.min(width - 36, 1120);
   const isWideLayout = width >= 900;
   const isCustomer = user?.role === "customer";
+  const mitraPurchased = user?.mitraPurchased !== false;
+  const mitraRead = canReadMitra(user?.backendRole, user?.permissions, mitraPurchased);
+  const mitraWrite = canWriteMitra(user?.backendRole, user?.permissions, mitraPurchased);
   const invoiceTotal = lines.reduce((sum, line) => {
     const qty = Number(line.quantity) || 0;
     const price = Number(line.unitPrice) || 0;
     return sum + qty * price;
   }, 0);
 
-  const unitsQuery = useMitraUnits(liveApi && !isCustomer);
-  const billingQuery = useMitraBilling(selectedUnitId, liveApi && !isCustomer);
-  const profitQuery = useMitraProfit(selectedUnitId, liveApi && !isCustomer);
+  const unitsQuery = useMitraUnits(liveApi && !isCustomer && mitraRead);
+  const billingQuery = useMitraBilling(selectedUnitId, liveApi && !isCustomer && mitraRead);
+  const profitQuery = useMitraProfit(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const createSale = useCreateMitraBilling(selectedUnitId);
 
   const units = unitsQuery.data?.items ?? [];
@@ -213,6 +217,14 @@ export default function BillingScreen() {
     const items = parseDraftLines(lines);
     if (!user || !customerName.trim() || !items) {
       setMessage("Enter a customer and at least one valid item (name, quantity, price).");
+      setMessageIsError(true);
+      return;
+    }
+
+    if (liveApi && !mitraWrite) {
+      setMessage(
+        t("Your account can view Farm Mitra but cannot add units. Use a poultry owner account to register farms."),
+      );
       setMessageIsError(true);
       return;
     }
@@ -394,6 +406,12 @@ export default function BillingScreen() {
               icon="information-circle-outline"
               title="Billing is for Poultry Owner accounts"
               description="Use the marketplace or services sections to explore customer options."
+            />
+          ) : liveApi && !mitraRead ? (
+            <EmptyState
+              icon="lock-closed-outline"
+              title="Farm Mitra access required"
+              description="Farm Mitra needs owner access. Sign in as a poultry owner or ask support to enable mitra permissions."
             />
           ) : (
             <>
