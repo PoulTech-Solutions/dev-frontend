@@ -12,6 +12,7 @@ import {
   type SheetColumn,
 } from "./farmRecordSheet";
 import type { ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
+import { profileDisplayCell } from "./mitraDailyProfiles";
 
 function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
@@ -158,7 +159,7 @@ export async function generateFarmRecordPdf(input: {
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(6.2);
         pdf.setTextColor(...hexToRgb(SHEET_COLORS.ink));
-        const text = pdf.splitTextToSize(displayCell(record, col.key), w - 1.2) as string[];
+        const text = pdf.splitTextToSize(profileDisplayCell(record, col.key), w - 1.2) as string[];
         const tx =
           col.align === "right" ? x + w - 0.8 : col.align === "center" ? x + w / 2 : x + 0.8;
         const align = col.align === "left" ? "left" : col.align;

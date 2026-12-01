@@ -18,6 +18,10 @@ export interface AuthUser {
   role?: UserRole | null;
   /** Raw RBAC name from API (`staff`, `farm_owner`, …). */
   backendRole?: string;
+  /** Permission codes from `/me` (e.g. `mitra:read`). */
+  permissions?: string[];
+  /** Plan entitlement for Farm Mitra; false blocks owner Mitra APIs. */
+  mitraPurchased?: boolean;
   isProfileComplete?: boolean;
   mustVerifyEmail?: boolean;
 }

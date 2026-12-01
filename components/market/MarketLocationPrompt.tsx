@@ -9,7 +9,8 @@ import { patchMyProfile } from "../../services/authService";
 import { fetchPincode, type GeoPincodeItem } from "../../services/geoService";
 import { useAuthStore } from "../../store/useAuthStore";
 import { resolveAreaFromBrowserLocation } from "../../utils/geolocatePincode.web";
-import { getApiErrorMessage } from "../../utils/apiErrors";
+import { StatusBanner } from "../ui/StatusBanner";
+import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
 
 export function MarketLocationPrompt({
@@ -105,7 +106,7 @@ export function MarketLocationPrompt({
     setNote("");
     void saveGeo(item)
       .catch((error) => {
-        setNote(getApiErrorMessage(error) ?? t("Could not save pincode. Pick a pincode from the list."));
+        setNote(formatApiUserMessage(error, t, { fallback: t("Could not save pincode. Pick a pincode from the list.") }));
       })
       .finally(() => setBusy(false));
   };
@@ -207,7 +208,11 @@ export function MarketLocationPrompt({
       )}
 
       {note ? (
-        <Text style={{ color: "#78350F", fontFamily: "Poppins_400Regular", fontSize: 11, lineHeight: 16 }}>{note}</Text>
+        <StatusBanner
+          message={note}
+          onDismiss={() => setNote("")}
+          variant={/saved|Loading rates/i.test(note) ? "success" : /Enter |Type |Sign in/i.test(note) ? "info" : "error"}
+        />
       ) : null}
     </View>
   );

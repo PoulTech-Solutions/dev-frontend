@@ -8,18 +8,28 @@ import { DateField } from "../../../components/ui/DateField";
 import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
+import { StatusBanner } from "../../../components/ui/StatusBanner";
 import { useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { loadFarmShed, updateShedInFarm, type SavedFarm, type SavedShed } from "../../../services/localRecords";
 import {
+  apiHatcheryBatchToLocal,
+  hatcheryBatchToApiData,
   loadMitraFarmShed,
   removeMitraDailyEntry,
   saveMitraDailyEntry,
   saveMitraFlockSetup,
 } from "../../../services/mitraFarmAdapter";
+import {
+  createHatcheryBatch,
+  deleteHatcheryBatch,
+  listHatcheryBatches,
+  updateHatcheryBatch,
+  type FarmUnitType,
+} from "../../../services/mitraService";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import { useAuthStore } from "../../../store/useAuthStore";
-import { getApiErrorMessage } from "../../../utils/apiErrors";
+import { formatApiUserMessage } from "../../../utils/apiErrors";
 import {
   buildDailyRecord,
   calcEggNumbers,
@@ -43,14 +53,29 @@ import { generateFarmRecordPdf, shareFarmRecordOnWhatsApp, shareFarmRecordPdf } 
 import {
   SHEET_COLORS,
   columnsForSheet,
-  displayCell,
+  formatHatchDisplay,
   formatMetaCell,
   phaseBannerTitle,
   phaseMetaItems,
   weekRangeLabel,
   type SheetColumn,
 } from "../../../utils/farmRecordSheet";
-import { emptyFlockBook, type LayerPeriod, type ShedDailyRecord } from "../../../utils/farmRecordTypes";
+import {
+  emptyFlockBook,
+  type LayerPeriod,
+  type LocalHatcheryBatch,
+  type ShedDailyRecord,
+} from "../../../utils/farmRecordTypes";
+import {
+  farmTypeRecordLabel,
+  formTypeFields,
+  HATCHERY_BATCH_FIELDS,
+  profileDisplayCell,
+  resolveDailyProfile,
+  sheetColumnsForProfile,
+  usesLayerPhaseSheets,
+  type MitraTypeFieldDef,
+} from "../../../utils/mitraDailyProfiles";
 import { useLanguage } from "../../../utils/i18n";
 
 type CollapseMode = "week" | "month";
@@ -178,8 +203,18 @@ export default function ShedBookScreen() {
   const [proprietor, setProprietor] = useState("");
   const [henHoused, setHenHoused] = useState("");
   const [setupPeriod, setSetupPeriod] = useState<LayerPeriod>("growing");
+  const [typeFields, setTypeFields] = useState<Record<string, string>>({});
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [editingBatch, setEditingBatch] = useState<LocalHatcheryBatch | null>(null);
+  const [batchForm, setBatchForm] = useState<Record<string, string>>({});
+  const [liveBatches, setLiveBatches] = useState<LocalHatcheryBatch[]>([]);
+  const [batchesLoading, setBatchesLoading] = useState(false);
 
   const contentWidth = Math.min(Math.max(0, width - 36), 1180);
+  const farmType = (farm?.farmType ?? "layer") as FarmUnitType;
+  const dailyProfile = resolveDailyProfile(farmType);
+  const isHatchery = dailyProfile === "hatchery";
+  const useLayerPhases = usesLayerPhaseSheets(dailyProfile);
   const book = shed?.flockBook ?? emptyFlockBook();
   const records = useMemo(() => sortRecords(book.dailyRecords), [book.dailyRecords]);
 
@@ -211,7 +246,7 @@ export default function ShedBookScreen() {
       setFarm(found?.farm ?? null);
       setShed(found?.shed ?? null);
     } catch (err) {
-      setMessage(getApiErrorMessage(err) ?? t("Could not load farm records."));
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not load farm records.") }));
       setFarm(null);
       setShed(null);
     }
@@ -221,6 +256,28 @@ export default function ShedBookScreen() {
     void refresh();
   }, [userId, params.farmId, params.shedId, liveApi]);
 
+  const refreshHatcheryBatches = useCallback(async () => {
+    if (!isHatchery || !unitId) return;
+    if (!liveApi) {
+      setLiveBatches(book.hatcheryBatches ?? []);
+      return;
+    }
+    setBatchesLoading(true);
+    try {
+      const page = await listHatcheryBatches(unitId, { limit: 100 });
+      setLiveBatches(page.items.map(apiHatcheryBatchToLocal));
+    } catch (err) {
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not load hatchery batches.") }));
+      setLiveBatches([]);
+    } finally {
+      setBatchesLoading(false);
+    }
+  }, [isHatchery, unitId, liveApi, book.hatcheryBatches, t]);
+
+  useEffect(() => {
+    void refreshHatcheryBatches();
+  }, [refreshHatcheryBatches, records.length, shed?.flockBook?.hatcheryBatches?.length]);
+
   useEffect(() => {
     if (!records.length) return;
     const latest = records[records.length - 1];
@@ -229,7 +286,33 @@ export default function ShedBookScreen() {
     setExpanded((current) => ({ ...current, [key]: true }));
   }, [records.length, collapseMode]);
 
+  const genericRecordGroups = useMemo(() => {
+    if (useLayerPhases) return null;
+    const groups = new Map<string, ShedDailyRecord[]>();
+    records.forEach((record) => {
+      const key =
+        collapseMode === "week"
+          ? `week-${weekFromDayNumber(record.dayNumber)}`
+          : `month-${monthKeyFromDate(record.date)}`;
+      const list = groups.get(key) ?? [];
+      list.push(record);
+      groups.set(key, list);
+    });
+    return {
+      sheet: "growing" as const,
+      groups: [...groups.entries()].map(([key, items]) => ({
+        key,
+        label:
+          collapseMode === "week"
+            ? `${t("Week")} ${key.replace("week-", "")}`
+            : monthLabel(key.replace("month-", "")),
+        items,
+      })),
+    };
+  }, [records, collapseMode, t, useLayerPhases]);
+
   const phaseGroups = useMemo(() => {
+    if (!useLayerPhases) return [];
     return LAYER_PHASES.map((phase) => {
       const phaseRecords = records.filter((record) => resolvePhase(record.dayNumber).id === phase.id);
       const groups = new Map<string, ShedDailyRecord[]>();
@@ -256,7 +339,34 @@ export default function ShedBookScreen() {
     }).filter(
       (section) => section.groups.length > 0 || (records.length === 0 && section.phase.id === "growing"),
     );
-  }, [records, collapseMode, t]);
+  }, [records, collapseMode, t, useLayerPhases]);
+
+  const parseTypeFieldsFromStrings = useCallback(
+    (source: Record<string, string>, defs: MitraTypeFieldDef[]): Record<string, number | string> => {
+      const out: Record<string, number | string> = {};
+      defs.forEach((def) => {
+        const raw = source[def.key]?.trim();
+        if (!raw) return;
+        if (def.kind === "text") out[def.key] = raw;
+        else {
+          const n = Number(raw);
+          if (Number.isFinite(n)) out[def.key] = n;
+        }
+      });
+      return out;
+    },
+    [],
+  );
+
+  const loadTypeFieldsToForm = useCallback((record?: ShedDailyRecord | null) => {
+    const defs = formTypeFields(dailyProfile, record?.period ?? period);
+    const next: Record<string, string> = {};
+    defs.forEach((def) => {
+      const v = record?.typeData?.[def.key];
+      if (v != null) next[def.key] = String(v);
+    });
+    setTypeFields(next);
+  }, [dailyProfile, period]);
 
   const syncPeriodFromDate = (nextDate: string, nextHatch = book.hatchDate) => {
     const day = dayNumberFromHatch(nextHatch || nextDate, nextDate);
@@ -279,6 +389,7 @@ export default function ShedBookScreen() {
     setOps("");
     setMedicine("");
     setRemark("");
+    loadTypeFieldsToForm(null);
     setEntryOpen(true);
   };
 
@@ -294,6 +405,7 @@ export default function ShedBookScreen() {
     setOps(record.operationsVaccination ?? "");
     setMedicine(record.medication ?? "");
     setRemark(record.remark ?? "");
+    loadTypeFieldsToForm(record);
     setEntryOpen(true);
   };
 
@@ -335,7 +447,7 @@ export default function ShedBookScreen() {
       setSetupOpen(false);
       setMessage("");
     } catch (err) {
-      setMessage(getApiErrorMessage(err) ?? t("Could not save flock setup."));
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not save flock setup.") }));
     }
   };
 
@@ -347,24 +459,30 @@ export default function ShedBookScreen() {
     }
     const trays = Number(eggTrays) || 0;
     const eggs = eggNumbers.trim() ? Number(eggNumbers) : calcEggNumbers(trays);
+    const typeDefs = formTypeFields(dailyProfile, period);
+    const typeData = parseTypeFieldsFromStrings(typeFields, typeDefs);
     const record = buildDailyRecord({
       id: editing?.id,
       date: date.trim(),
       hatchDate: book.hatchDate || date.trim(),
-      period,
+      period: useLayerPhases ? period : "growing",
       flockSize: Number(flockSize) || 0,
       mortality: Number(mortality) || 0,
       feedKg: Number(feedKg) || 0,
-      eggTrays: period === "laying" ? trays : undefined,
-      eggNumbers: period === "laying" ? eggs : undefined,
+      eggTrays: useLayerPhases && period === "laying" ? trays : undefined,
+      eggNumbers: useLayerPhases && period === "laying" ? eggs : undefined,
       operationsVaccination: ops,
       medication: medicine,
       remark,
+      typeData: Object.keys(typeData).length ? typeData : undefined,
     });
 
     try {
       if (liveApi) {
-        const saved = await saveMitraDailyEntry(unitId || farm.id, record, { isEdit: Boolean(editing) });
+        const saved = await saveMitraDailyEntry(unitId || farm.id, record, {
+          isEdit: Boolean(editing),
+          farmType,
+        });
         setFarm(saved.farm);
         setShed(saved.shed);
       } else {
@@ -385,7 +503,7 @@ export default function ShedBookScreen() {
           : `month-${monthKeyFromDate(record.date)}`;
       setExpanded((current) => ({ ...current, [groupKey]: true }));
     } catch (err) {
-      setMessage(getApiErrorMessage(err) ?? t("Could not save daily record."));
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not save daily record.") }));
     }
   };
 
@@ -404,7 +522,7 @@ export default function ShedBookScreen() {
       setFarm(nextFarm);
       setShed(nextFarm.sheds.find((item) => item.id === shed.id) ?? nextShed);
     } catch (err) {
-      setMessage(getApiErrorMessage(err) ?? t("Could not delete daily record."));
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not delete daily record.") }));
     }
   };
 
@@ -424,7 +542,7 @@ export default function ShedBookScreen() {
       );
     } catch (error) {
       console.error("Could not share shed record PDF.", error);
-      Alert.alert(t("Unable to share"), error instanceof Error ? error.message : t("Please try again."));
+      Alert.alert(t("Unable to share"), formatApiUserMessage(error, t, { fallback: t("Please try again.") }));
     } finally {
       setBusy(false);
     }
@@ -443,7 +561,7 @@ export default function ShedBookScreen() {
       await shareFarmRecordPdf(uri, `${shed.name} record book`);
     } catch (error) {
       console.error("Could not open shed record PDF.", error);
-      Alert.alert(t("Unable to open PDF"), error instanceof Error ? error.message : t("Please try again."));
+      Alert.alert(t("Unable to open PDF"), formatApiUserMessage(error, t, { fallback: t("Please try again.") }));
     } finally {
       setBusy(false);
     }
@@ -456,12 +574,122 @@ export default function ShedBookScreen() {
   const collapseAll = () => setExpanded({});
   const expandAll = () => {
     const next: Record<string, boolean> = {};
-    phaseGroups.forEach((section) => {
-      section.groups.forEach((group) => {
-        next[group.key] = true;
-      });
+    const groups = useLayerPhases ? phaseGroups.flatMap((s) => s.groups) : (genericRecordGroups?.groups ?? []);
+    groups.forEach((group) => {
+      next[group.key] = true;
     });
     setExpanded(next);
+  };
+
+  const openAddBatch = () => {
+    setEditingBatch(null);
+    setBatchForm({ batch_code: `B-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}` });
+    setBatchOpen(true);
+  };
+
+  const openEditBatch = (batch: LocalHatcheryBatch) => {
+    setEditingBatch(batch);
+    const form: Record<string, string> = { batch_code: batch.batchCode };
+    if (batch.sourceFarm) form.source_farm = batch.sourceFarm;
+    if (batch.setDate) form.set_date = batch.setDate;
+    if (batch.eggsSet != null) form.eggs_set = String(batch.eggsSet);
+    if (batch.candlingDate) form.candling_date = batch.candlingDate;
+    if (batch.candlingLoss != null) form.candling_loss = String(batch.candlingLoss);
+    if (batch.hatchDate) form.hatch_date = batch.hatchDate;
+    if (batch.fertilityPct != null) form.fertility_pct = String(batch.fertilityPct);
+    if (batch.chicksHatched != null) form.chicks_hatched = String(batch.chicksHatched);
+    if (batch.gradeA != null) form.grade_a = String(batch.gradeA);
+    if (batch.gradeB != null) form.grade_b = String(batch.gradeB);
+    if (batch.cullChicks != null) form.cull_chicks = String(batch.cullChicks);
+    if (batch.remarks) form.remarks = batch.remarks;
+    setBatchForm(form);
+    setBatchOpen(true);
+  };
+
+  const buildLocalBatchFromForm = (): LocalHatcheryBatch | null => {
+    const code = batchForm.batch_code?.trim();
+    if (!code) {
+      setMessage(t("Enter a batch code."));
+      return null;
+    }
+    const numField = (key: string) => {
+      const raw = batchForm[key]?.trim();
+      if (!raw) return undefined;
+      const n = Number(raw);
+      return Number.isFinite(n) ? n : undefined;
+    };
+    return {
+      id: editingBatch?.id ?? `batch-${Date.now()}`,
+      batchCode: code,
+      sourceFarm: batchForm.source_farm?.trim() || undefined,
+      setDate: batchForm.set_date?.trim() || undefined,
+      eggsSet: numField("eggs_set"),
+      candlingDate: batchForm.candling_date?.trim() || undefined,
+      candlingLoss: numField("candling_loss"),
+      hatchDate: batchForm.hatch_date?.trim() || undefined,
+      fertilityPct: numField("fertility_pct"),
+      chicksHatched: numField("chicks_hatched"),
+      gradeA: numField("grade_a"),
+      gradeB: numField("grade_b"),
+      cullChicks: numField("cull_chicks"),
+      remarks: batchForm.remarks?.trim() || undefined,
+    };
+  };
+
+  const saveBatch = async () => {
+    if (!farm || !shed) return;
+    const local = buildLocalBatchFromForm();
+    if (!local) return;
+    try {
+      if (liveApi) {
+        const data = hatcheryBatchToApiData(local);
+        if (editingBatch && /^[0-9a-f-]{36}$/i.test(editingBatch.id)) {
+          await updateHatcheryBatch(unitId || farm.id, editingBatch.id, {
+            batch_code: local.batchCode,
+            data,
+          });
+        } else {
+          await createHatcheryBatch(unitId || farm.id, { batch_code: local.batchCode, data });
+        }
+        await refreshHatcheryBatches();
+      } else {
+        const prev = book.hatcheryBatches ?? [];
+        const without = prev.filter((item) => item.id !== local.id);
+        const nextBook = { ...book, hatcheryBatches: [...without, local] };
+        const nextShed = { ...shed, flockBook: nextBook };
+        const nextFarm = await updateShedInFarm(farm, nextShed);
+        setFarm(nextFarm);
+        setShed(nextFarm.sheds.find((item) => item.id === shed.id) ?? nextShed);
+        setLiveBatches(nextBook.hatcheryBatches ?? []);
+      }
+      setBatchOpen(false);
+      setEditingBatch(null);
+      setMessage("");
+    } catch (err) {
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not save hatchery batch.") }));
+    }
+  };
+
+  const deleteBatch = async (batch: LocalHatcheryBatch) => {
+    if (!farm || !shed) return;
+    try {
+      if (liveApi && /^[0-9a-f-]{36}$/i.test(batch.id)) {
+        await deleteHatcheryBatch(unitId || farm.id, batch.id);
+        await refreshHatcheryBatches();
+        return;
+      }
+      const nextBook = {
+        ...book,
+        hatcheryBatches: (book.hatcheryBatches ?? []).filter((item) => item.id !== batch.id),
+      };
+      const nextShed = { ...shed, flockBook: nextBook };
+      const nextFarm = await updateShedInFarm(farm, nextShed);
+      setFarm(nextFarm);
+      setShed(nextFarm.sheds.find((item) => item.id === shed.id) ?? nextShed);
+      setLiveBatches(nextBook.hatcheryBatches ?? []);
+    } catch (err) {
+      setMessage(formatApiUserMessage(err, t, { fallback: t("Could not delete hatchery batch.") }));
+    }
   };
 
   const previewDay = dayNumberFromHatch(book.hatchDate || date, date);
@@ -469,7 +697,10 @@ export default function ShedBookScreen() {
   const previewFeedPerBird = calcFeedPerBirdG(Number(feedKg) || 0, Number(flockSize) || 0);
   const previewEggs = eggNumbers.trim() ? Number(eggNumbers) : calcEggNumbers(Number(eggTrays) || 0);
   const previewLay = calcLayPercent(previewEggs, Number(flockSize) || 0);
-  const showLayingColumns = period === "laying";
+  const showLayingColumns = useLayerPhases && period === "laying";
+  const showBroilerOps = dailyProfile === "broiler_like" || dailyProfile === "pullet";
+  const entryTypeFields = formTypeFields(dailyProfile, period);
+  const recordBookTypeLabel = farmTypeRecordLabel(farmType);
 
   const renderRow = (record: ShedDailyRecord, cols: SheetColumn[], rowIndex: number) => {
     const bg = rowIndex % 2 === 0 ? SHEET_COLORS.rowA : SHEET_COLORS.rowB;
@@ -482,7 +713,7 @@ export default function ShedBookScreen() {
       >
         {cols.map((col) => (
           <GridCell key={col.key} align={col.align} background={bg} width={col.width}>
-            {displayCell(record, col.key)}
+            {profileDisplayCell(record, col.key)}
           </GridCell>
         ))}
       </Pressable>
@@ -496,8 +727,9 @@ export default function ShedBookScreen() {
     phaseTitle: string,
     meta: { label: string; value: string }[],
     groups: { key: string; label: string; items: ShedDailyRecord[] }[],
+    colsOverride?: SheetColumn[],
   ) => {
-    const cols = columnsForSheet(sheet);
+    const cols = colsOverride ?? columnsForSheet(sheet);
     const tableWidth = Math.max(
       cols.reduce((sum, col) => sum + col.width, 0),
       contentWidth,
@@ -635,7 +867,7 @@ export default function ShedBookScreen() {
 
           <ModuleHeader
             title={farm.name}
-            subtitle={`${shed.name}${farm.place ? ` · ${farm.place}` : ""} · Layer record book`}
+            subtitle={`${shed.name}${farm.place ? ` · ${farm.place}` : ""} · ${recordBookTypeLabel} ${t("record book")}`}
             tone="green"
             trailing={
               <Pressable
@@ -649,6 +881,15 @@ export default function ShedBookScreen() {
               </Pressable>
             }
           />
+
+          {message && !setupOpen && !entryOpen && !batchOpen ? (
+            <StatusBanner
+              message={message}
+              onDismiss={() => setMessage("")}
+              style={{ marginBottom: 12 }}
+              variant="error"
+            />
+          ) : null}
 
           <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 16, backgroundColor: colors.card, padding: 14, marginBottom: 14 }}>
             <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 10 }}>
@@ -675,6 +916,8 @@ export default function ShedBookScreen() {
             </View>
           </View>
 
+          {!isHatchery ? (
+          <>
           <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 12 }}>
             <Text style={{ flex: 1, minWidth: 120, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>{t("Daily records")}</Text>
             <View style={{ flexDirection: "row", borderWidth: 1, borderColor: colors.line, borderRadius: 10, overflow: "hidden" }}>
@@ -740,22 +983,113 @@ export default function ShedBookScreen() {
           ) : null}
 
           <View style={{ gap: 18 }}>
-            {phaseGroups.map(({ phase, groups }) => {
-              const phaseRecords = groups.flatMap((group) => group.items);
-              return (
-                <View key={phase.id}>
-                  {renderPhaseSheet(
-                    phase.id,
-                    phase.sheet,
+            {useLayerPhases
+              ? phaseGroups.map(({ phase, groups }) => {
+                  const phaseRecords = groups.flatMap((group) => group.items);
+                  return (
+                    <View key={phase.id}>
+                      {renderPhaseSheet(
+                        phase.id,
+                        phase.sheet,
+                        farm.name,
+                        phaseBannerTitle(phase),
+                        phaseMetaItems(phase, book, phaseRecords),
+                        groups,
+                        sheetColumnsForProfile(dailyProfile, phase.sheet),
+                      )}
+                    </View>
+                  );
+                })
+              : genericRecordGroups
+                ? renderPhaseSheet(
+                    "growing",
+                    genericRecordGroups.sheet,
                     farm.name,
-                    phaseBannerTitle(phase),
-                    phaseMetaItems(phase, book, phaseRecords),
-                    groups,
-                  )}
-                </View>
-              );
-            })}
+                    t("Daily records"),
+                    [
+                      { label: "Hatch Date", value: formatHatchDisplay(book.hatchDate) },
+                      { label: "Birds placed", value: String(book.chicksReceived || 0) },
+                      { label: "Proprietor", value: book.proprietor || "—" },
+                    ],
+                    genericRecordGroups.groups,
+                    sheetColumnsForProfile(dailyProfile, "growing"),
+                  )
+                : null}
           </View>
+          </>
+          ) : (
+            <>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, marginBottom: 12 }}>
+                <Text style={{ flex: 1, minWidth: 120, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
+                  {t("Hatchery batches")}
+                </Text>
+                <Pressable
+                  onPress={openAddBatch}
+                  style={{ minHeight: 36, flexDirection: "row", alignItems: "center", borderRadius: 10, backgroundColor: colors.accent, paddingHorizontal: 12 }}
+                >
+                  <Ionicons color="#FFFFFF" name="add" size={16} />
+                  <Text style={{ marginLeft: 4, color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 11 }}>{t("Add batch")}</Text>
+                </Pressable>
+              </View>
+
+              {batchesLoading ? (
+                <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12, marginBottom: 14 }}>{t("Loading…")}</Text>
+              ) : null}
+
+              {!liveBatches.length && !batchesLoading ? (
+                <View
+                  style={{
+                    marginBottom: 14,
+                    borderWidth: 1,
+                    borderColor: colors.line,
+                    borderRadius: 14,
+                    backgroundColor: colors.card,
+                    padding: 16,
+                  }}
+                >
+                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("No hatchery batches yet")}</Text>
+                  <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                    {t("Track eggs set, candling, hatch, and chick grades per batch.")}
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={{ gap: 10, marginBottom: 14 }}>
+                {liveBatches.map((batch) => (
+                  <Pressable
+                    key={batch.id}
+                    onPress={() => openEditBatch(batch)}
+                    onLongPress={() => void deleteBatch(batch)}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      borderRadius: 14,
+                      backgroundColor: colors.card,
+                      padding: 14,
+                    }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 8 }}>
+                      <Text style={{ flex: 1, color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 14 }}>{batch.batchCode}</Text>
+                      <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>{batch.setDate || "—"}</Text>
+                    </View>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                      {[
+                        ["Eggs set", batch.eggsSet != null ? n(batch.eggsSet) : "—"],
+                        ["Hatch date", batch.hatchDate || "—"],
+                        ["Chicks hatched", batch.chicksHatched != null ? n(batch.chicksHatched) : "—"],
+                        ["Grade A", batch.gradeA != null ? n(batch.gradeA) : "—"],
+                      ].map(([label, value]) => (
+                        <View key={label} style={{ minWidth: "42%", flexGrow: 1 }}>
+                          <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 10, textTransform: "uppercase" }}>{t(label)}</Text>
+                          <Text style={{ marginTop: 2, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{value}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
         </View>
       </ScrollView>
 
@@ -793,7 +1127,9 @@ export default function ShedBookScreen() {
             </Pressable>
           ))}
         </View>
-        {message ? <Text style={{ marginBottom: 10, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{message}</Text> : null}
+        {message ? (
+          <StatusBanner message={message} onDismiss={() => setMessage("")} style={{ marginBottom: 10 }} variant="error" />
+        ) : null}
         <Pressable
           onPress={() => {
             setMessage("");
@@ -839,6 +1175,16 @@ export default function ShedBookScreen() {
           <View style={{ flex: 1, minWidth: 160 }}>
             <Field keyboardType="decimal-pad" label={t("Feed (Kg)")} onChangeText={setFeedKg} value={feedKg} />
           </View>
+          {entryTypeFields.map((field) => (
+            <View key={field.key} style={{ flex: 1, minWidth: 160 }}>
+              <Field
+                keyboardType={field.kind === "decimal" ? "decimal-pad" : field.kind === "int" ? "numeric" : "default"}
+                label={t(field.label)}
+                onChangeText={(value) => setTypeFields((current) => ({ ...current, [field.key]: value }))}
+                value={typeFields[field.key] ?? ""}
+              />
+            </View>
+          ))}
           {showLayingColumns ? (
             <>
               <View style={{ flex: 1, minWidth: 160 }}>
@@ -848,7 +1194,7 @@ export default function ShedBookScreen() {
                 <Field keyboardType="numeric" label={t("Eggs numbers")} onChangeText={setEggNumbers} placeholder={t("Auto from trays if empty")} value={eggNumbers} />
               </View>
             </>
-          ) : (
+          ) : useLayerPhases || showBroilerOps ? (
             <>
               <View style={{ flex: 1, minWidth: 160 }}>
                 <Field label={t("Operations/Vaccination")} onChangeText={setOps} value={ops} />
@@ -857,7 +1203,7 @@ export default function ShedBookScreen() {
                 <Field label={t("Medication")} onChangeText={setMedicine} value={medicine} />
               </View>
             </>
-          )}
+          ) : null}
         </View>
 
         {showLayingColumns ? (
@@ -876,10 +1222,48 @@ export default function ShedBookScreen() {
           </Text>
         </View>
 
-        {message ? <Text style={{ marginBottom: 10, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{message}</Text> : null}
+        {message ? (
+          <StatusBanner message={message} onDismiss={() => setMessage("")} style={{ marginBottom: 10 }} variant="error" />
+        ) : null}
 
         <Pressable onPress={() => void saveEntry()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}>
           <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save record")}</Text>
+        </Pressable>
+      </FormModal>
+
+      <FormModal
+        onClose={() => {
+          setBatchOpen(false);
+          setEditingBatch(null);
+        }}
+        size="large"
+        title={editingBatch ? t("Edit hatchery batch") : t("Add hatchery batch")}
+        visible={batchOpen}
+      >
+        {HATCHERY_BATCH_FIELDS.map((field) =>
+          field.kind === "date" ? (
+            <DateField
+              key={field.key}
+              label={t(field.label)}
+              onChangeIso={(iso) => setBatchForm((current) => ({ ...current, [field.key]: iso }))}
+              placeholder="2026/11/20"
+              value={batchForm[field.key] ?? ""}
+            />
+          ) : (
+            <Field
+              key={field.key}
+              keyboardType={field.kind === "decimal" ? "decimal-pad" : field.kind === "int" ? "numeric" : "default"}
+              label={t(field.label)}
+              onChangeText={(value) => setBatchForm((current) => ({ ...current, [field.key]: value }))}
+              value={batchForm[field.key] ?? ""}
+            />
+          ),
+        )}
+        {message ? (
+          <StatusBanner message={message} onDismiss={() => setMessage("")} style={{ marginBottom: 10 }} variant="error" />
+        ) : null}
+        <Pressable onPress={() => void saveBatch()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}>
+          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save batch")}</Text>
         </Pressable>
       </FormModal>
     </SafeAreaView>

@@ -3,33 +3,64 @@ import {
   createBillingSale,
   createExpense,
   createFarmUnit,
+  createGstRateSlab,
+  createHatcheryBatch,
   deleteBillingSale,
+  deleteExpense,
   deleteFarmUnit,
+  deleteGstRateSlab,
+  deleteHatcheryBatch,
+  exportFarmUnit,
+  fetchMitraDashboard,
   fetchProfitSummary,
+  getBillingSettings,
   listBillingSales,
   listExpenses,
+  listFarmTypes,
   listFarmUnits,
+  listGstRateSlabs,
+  listHatcheryBatches,
+  listTrashedFarmUnits,
+  purgeFarmUnit,
+  restoreFarmUnit,
+  updateBillingSale,
+  updateExpense,
+  updateFarmUnit,
+  updateGstRateSlab,
+  updateHatcheryBatch,
+  upsertBillingSettings,
   type BillingSaleCreateRequest,
+  type BillingSaleUpdateRequest,
+  type ExpenseUpdateRequest,
   type FarmUnitCreateRequest,
   type FarmUnitUpdateRequest,
-  updateFarmUnit,
+  type UnitBillingSettingsUpsert,
 } from "../services/mitraService";
 import { useLiveMarketApiEnabled } from "./useMarketDemoMode";
 
-/**
- * Compatibility stub for a removed owner-dashboard hook.
- * Keeps stale Fast Refresh clients from crashing; always disabled.
- * Prefer admin farm reports via `useAdminMitraDashboard` on `/admin/dashboard`.
- */
-export function useMitraDashboard(_enabled = false) {
+export function useMitraDashboard(
+  enabled = true,
+  params?: { from_date?: string; to_date?: string; recent_limit?: number },
+) {
+  const live = useLiveMarketApiEnabled(enabled);
   return useQuery({
-    queryKey: ["mitra", "dashboard", "removed"],
-    queryFn: async () => null,
-    enabled: false,
+    queryKey: ["mitra", "dashboard", params?.from_date ?? null, params?.to_date ?? null],
+    queryFn: () => fetchMitraDashboard(params),
+    enabled: live,
+    staleTime: 20_000,
   });
 }
 
-/** Owner Mitra API hooks (units, billing, expenses, profit). */
+export function useMitraFarmTypes(enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled);
+  return useQuery({
+    queryKey: ["mitra", "farm-types"],
+    queryFn: listFarmTypes,
+    enabled: live,
+    staleTime: 300_000,
+  });
+}
+
 export function useMitraUnits(enabled = true) {
   const live = useLiveMarketApiEnabled(enabled);
   return useQuery({
@@ -40,12 +71,23 @@ export function useMitraUnits(enabled = true) {
   });
 }
 
+export function useMitraTrashedUnits(enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled);
+  return useQuery({
+    queryKey: ["mitra", "units", "trash"],
+    queryFn: listTrashedFarmUnits,
+    enabled: live,
+    staleTime: 15_000,
+  });
+}
+
 export function useCreateMitraUnit() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: FarmUnitCreateRequest) => createFarmUnit(body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
 }
@@ -57,6 +99,7 @@ export function useUpdateMitraUnit() {
       updateFarmUnit(unitId, body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
 }
@@ -67,6 +110,30 @@ export function useDeleteMitraUnit() {
     mutationFn: (unitId: string) => deleteFarmUnit(unitId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function useRestoreMitraUnit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (unitId: string) => restoreFarmUnit(unitId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function usePurgeMitraUnit() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (unitId: string) => purgeFarmUnit(unitId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
     },
   });
 }
@@ -91,6 +158,22 @@ export function useCreateMitraBilling(unitId: string | null | undefined) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "billing", unitId] });
       void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function useUpdateMitraBilling(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ saleId, body }: { saleId: string; body: BillingSaleUpdateRequest }) => {
+      if (!unitId) throw new Error("Select a farm unit first");
+      return updateBillingSale(unitId, saleId, body);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
 }
@@ -105,6 +188,7 @@ export function useDeleteMitraBilling(unitId: string | null | undefined) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "billing", unitId] });
       void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
 }
@@ -136,6 +220,37 @@ export function useCreateMitraExpense(unitId: string | null | undefined) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "expenses", unitId] });
       void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function useUpdateMitraExpense(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ expenseId, body }: { expenseId: string; body: ExpenseUpdateRequest }) => {
+      if (!unitId) throw new Error("Select a farm unit first");
+      return updateExpense(unitId, expenseId, body);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "expenses", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function useDeleteMitraExpense(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (expenseId: string) => {
+      if (!unitId) throw new Error("Select a farm unit first");
+      return deleteExpense(unitId, expenseId);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "expenses", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
 }
@@ -147,5 +262,148 @@ export function useMitraProfit(unitId: string | null | undefined, enabled = true
     queryFn: () => fetchProfitSummary(unitId!),
     enabled: live && Boolean(unitId),
     staleTime: 20_000,
+  });
+}
+
+export function useMitraHatcheryBatches(unitId: string | null | undefined, enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled && Boolean(unitId));
+  return useQuery({
+    queryKey: ["mitra", "hatchery", unitId],
+    queryFn: () => listHatcheryBatches(unitId!, { limit: 100 }),
+    enabled: live && Boolean(unitId),
+    staleTime: 20_000,
+  });
+}
+
+export function useCreateHatcheryBatch(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { batch_code?: string; data: Record<string, unknown> }) => {
+      if (!unitId) throw new Error("Select a hatchery unit first");
+      return createHatcheryBatch(unitId, body);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "hatchery", unitId] });
+    },
+  });
+}
+
+export function useUpdateHatcheryBatch(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      batchId,
+      body,
+    }: {
+      batchId: string;
+      body: { batch_code?: string; data: Record<string, unknown> };
+    }) => {
+      if (!unitId) throw new Error("Select a hatchery unit first");
+      return updateHatcheryBatch(unitId, batchId, body);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "hatchery", unitId] });
+    },
+  });
+}
+
+export function useDeleteHatcheryBatch(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (batchId: string) => {
+      if (!unitId) throw new Error("Select a hatchery unit first");
+      return deleteHatcheryBatch(unitId, batchId);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "hatchery", unitId] });
+    },
+  });
+}
+
+export function useMitraBillingSettings(unitId: string | null | undefined, enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled && Boolean(unitId));
+  return useQuery({
+    queryKey: ["mitra", "billing-settings", unitId],
+    queryFn: () => getBillingSettings(unitId!),
+    enabled: live && Boolean(unitId),
+    staleTime: 30_000,
+  });
+}
+
+export function useUpsertMitraBillingSettings(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UnitBillingSettingsUpsert) => {
+      if (!unitId) throw new Error("Select a farm unit first");
+      return upsertBillingSettings(unitId, body);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-settings", unitId] });
+    },
+  });
+}
+
+export function useMitraGstSlabs(enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled);
+  return useQuery({
+    queryKey: ["mitra", "gst-slabs"],
+    queryFn: () => listGstRateSlabs({ limit: 100, active_only: false }),
+    enabled: live,
+    staleTime: 60_000,
+  });
+}
+
+export function useCreateMitraGstSlab() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: createGstRateSlab,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "gst-slabs"] });
+    },
+  });
+}
+
+export function useUpdateMitraGstSlab() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      slabId,
+      body,
+    }: {
+      slabId: string;
+      body: Partial<{
+        hsn_sac: string;
+        label: string;
+        gst_rate_pct: number;
+        effective_from: string | null;
+        is_active: boolean;
+        notes: string | null;
+      }>;
+    }) => updateGstRateSlab(slabId, body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "gst-slabs"] });
+    },
+  });
+}
+
+export function useDeleteMitraGstSlab() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: deleteGstRateSlab,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "gst-slabs"] });
+    },
+  });
+}
+
+export function useExportMitraUnit() {
+  return useMutation({
+    mutationFn: ({
+      unitId,
+      format,
+    }: {
+      unitId: string;
+      format?: "csv" | "json";
+    }) => exportFarmUnit(unitId, { format: format ?? "csv", include_daily: true }),
   });
 }

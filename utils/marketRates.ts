@@ -74,25 +74,46 @@ function emptyRateShell(rate: AdminDemoRate): AdminDemoRate {
   };
 }
 
-function mapApiCardToRate(shell: AdminDemoRate, live: MarketRateCard): AdminDemoRate {
-  // If "today" is blank but the month series has prices, use the latest published value.
-  let value = live.value?.trim() ?? "";
-  if (!value && live.month?.length) {
-    const last = live.month[live.month.length - 1];
-    if (Number.isFinite(last)) value = String(last);
+function latestSeriesValue(series: number[] | undefined): string {
+  if (!series?.length) return "";
+  for (let i = series.length - 1; i >= 0; i -= 1) {
+    if (Number.isFinite(series[i])) return String(series[i]);
   }
+  return "";
+}
+
+/** True when the API card has any price the UI can show (today or published series). */
+export function apiCardHasDisplayablePrice(card: MarketRateCard | undefined): boolean {
+  if (!card) return false;
+  if (parseMarketAmount(card.value) !== null) return true;
+  if (parseMarketAmount(card.previousValue) !== null) return true;
+  if (parseMarketAmount(card.nextValue) !== null) return true;
+  if (card.month?.some((n) => Number.isFinite(n))) return true;
+  if (card.year?.some((n) => Number.isFinite(n))) return true;
+  if (card.history?.some((n) => Number.isFinite(n))) return true;
+  return false;
+}
+
+function mapApiCardToRate(shell: AdminDemoRate, live: MarketRateCard): AdminDemoRate {
+  // NECC / admin often omit "today" (holiday, lag). Prefer calendar fields, then series.
+  let value = live.value?.trim() ?? "";
+  if (!value) value = latestSeriesValue(live.month);
+  if (!value) value = latestSeriesValue(live.history);
+  if (!value) value = latestSeriesValue(live.year);
+
   let previousValue = live.previousValue?.trim() ?? "";
   if (!previousValue && live.month && live.month.length >= 2) {
     const prev = live.month[live.month.length - 2];
     if (Number.isFinite(prev)) previousValue = String(prev);
   }
+
   return {
     ...shell,
     title: live.title || shell.title,
     unit: live.unit || shell.unit,
     value,
     previousValue,
-    nextValue: live.nextValue ?? "",
+    nextValue: live.nextValue?.trim() ?? "",
     month: [...(live.month ?? [])],
     year: [...(live.year ?? [])],
     history: [...(live.history ?? [])],
@@ -127,9 +148,27 @@ export function isLiveMarketRateId(
 ): boolean {
   if (demoMode || !LIVE_ID_SET.has(id)) return false;
   const card = data?.rates?.find((item) => item.id === id);
-  return Boolean(parseMarketAmount(card?.value));
+  // Do not require today's value — admin/NECC sheets may only have prior days in the series.
+  return apiCardHasDisplayablePrice(card);
 }
 
 export function hasDynamicMarketValue(rate: AdminDemoRate | undefined): boolean {
-  return parseMarketAmount(rate?.value) !== null;
+  if (!rate) return false;
+  if (parseMarketAmount(rate.value) !== null) return true;
+  if (parseMarketAmount(rate.previousValue) !== null) return true;
+  if (parseMarketAmount(rate.nextValue) !== null) return true;
+  if (rate.month?.some((n) => Number.isFinite(n))) return true;
+  return false;
+}
+
+/** Prefer API ticker value; if blank, use merged card display value. */
+export function resolveTickerDisplayValue(
+  tickerValue: string | undefined,
+  rate: AdminDemoRate | undefined,
+): string | null {
+  const fromTicker = parseMarketAmount(tickerValue);
+  if (fromTicker !== null) return String(fromTicker);
+  const fromRate = parseMarketAmount(rate?.value);
+  if (fromRate !== null) return String(fromRate);
+  return null;
 }

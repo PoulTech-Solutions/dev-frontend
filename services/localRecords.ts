@@ -59,6 +59,8 @@ export interface SavedFarm {
   name: string;
   place: string;
   source: "demo" | "user";
+  /** Mitra farm unit type when loaded from API (layer, broiler, …). */
+  farmType?: string;
   sheds: SavedShed[];
 }
 

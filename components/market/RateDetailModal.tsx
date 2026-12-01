@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { FormModal } from "../ui/FormModal";
@@ -9,6 +10,7 @@ import {
   useEggCoverage,
   useEggSheet,
   useEggTrend,
+  marketIstToday,
   useMarketDashboard,
   useMarketZones,
   usePoultryCoverage,
@@ -137,6 +139,7 @@ export function RateDetailModal({
 }) {
   const { t, n, language } = useLanguage();
   const { colors: theme } = useAppTheme();
+  const queryClient = useQueryClient();
   const isMarketLiveId = MARKET_LIVE_PRODUCT_IDS.includes(rateId as MarketLiveProductId);
   const isEggs = rateId === "eggs" && liveEnabled;
   const isPoultryLive = (rateId === "culls" || rateId === "broilers") && liveEnabled;
@@ -184,15 +187,53 @@ export function RateDetailModal({
   );
   const trendQuery = isEggs ? eggTrendQuery : poultryTrendQuery;
 
-  const eggSheetQuery = useEggSheet(zone, filterYear, filterMonth, visible && isEggs && window === "month" && Boolean(zone));
-  const poultrySheetQuery = usePoultrySheet(
+  const istCalendar =
+    visible && (isEggs || isPoultryLive) ? marketIstToday() : { year: 0, month: 0, day: 0 };
+  const eggTripletSheetQuery = useEggSheet(
+    zone,
+    istCalendar.year,
+    istCalendar.month,
+    visible && isEggs && Boolean(zone),
+    { triplet: true },
+  );
+  const eggSheetQuery = useEggSheet(
+    zone,
+    filterYear,
+    filterMonth,
+    visible &&
+      isEggs &&
+      window === "month" &&
+      Boolean(zone) &&
+      (filterYear !== istCalendar.year || filterMonth !== istCalendar.month),
+  );
+  const eggMonthSheetQuery =
+    window === "month" && filterYear === istCalendar.year && filterMonth === istCalendar.month
+      ? eggTripletSheetQuery
+      : eggSheetQuery;
+  const poultryTripletSheetQuery = usePoultrySheet(
+    poultryProduct,
+    zone,
+    istCalendar.year,
+    istCalendar.month,
+    visible && isPoultryLive && Boolean(zone),
+    { triplet: true },
+  );
+  const poultryHistSheetQuery = usePoultrySheet(
     poultryProduct,
     zone,
     filterYear,
     filterMonth,
-    visible && isPoultryLive && window === "month" && Boolean(zone),
+    visible &&
+      isPoultryLive &&
+      window === "month" &&
+      Boolean(zone) &&
+      (filterYear !== istCalendar.year || filterMonth !== istCalendar.month),
   );
-  const sheetQuery = isEggs ? eggSheetQuery : poultrySheetQuery;
+  const poultryMonthSheetQuery =
+    window === "month" && filterYear === istCalendar.year && filterMonth === istCalendar.month
+      ? poultryTripletSheetQuery
+      : poultryHistSheetQuery;
+  const sheetQuery = isEggs ? eggMonthSheetQuery : poultryMonthSheetQuery;
 
   useEffect(() => {
     const years = coverageQuery.data?.years;
@@ -304,15 +345,46 @@ export function RateDetailModal({
   const seriesValues = chartPoints.map((point) => point.value);
   const delta = rateDelta(seriesValues);
   const color = seriesValues.length > 1 ? trendColor(seriesValues, theme.muted) : theme.muted;
-  const yesterday = parseMarketAmount(activeRate?.previousValue);
-  const today = parseMarketAmount(activeRate?.value);
-  const tomorrow = parseMarketAmount(activeRate?.nextValue);
+  const eggTriplet = eggTripletSheetQuery.data;
+  const poultryTriplet = poultryTripletSheetQuery.data;
+  const tripletFromDays = useMemo(() => {
+    const days = isEggs ? eggTriplet?.days : isPoultryLive ? poultryTriplet?.days : undefined;
+    if (!Array.isArray(days) || !istCalendar.day) {
+      return { yesterday: null as number | null, today: null as number | null, tomorrow: null as number | null };
+    }
+    const byDay = new Map(days.map((row) => [row.day, row.price] as const));
+    const pick = (day: number) => parseMarketAmount(byDay.get(day) ?? undefined);
+    return {
+      yesterday: pick(istCalendar.day - 1),
+      today: pick(istCalendar.day),
+      tomorrow: pick(istCalendar.day + 1),
+    };
+  }, [eggTriplet?.days, isEggs, isPoultryLive, istCalendar.day, poultryTriplet?.days]);
+  const tripletSource = isEggs ? eggTriplet : isPoultryLive ? poultryTriplet : undefined;
+  const yesterday =
+    parseMarketAmount(tripletSource?.yesterday ?? undefined) ??
+    tripletFromDays.yesterday ??
+    (isEggs || isPoultryLive ? null : parseMarketAmount(activeRate?.previousValue));
+  const today =
+    parseMarketAmount(tripletSource?.today ?? undefined) ??
+    tripletFromDays.today ??
+    (isEggs || isPoultryLive ? null : parseMarketAmount(activeRate?.value));
+  const tomorrow =
+    parseMarketAmount(tripletSource?.tomorrow ?? undefined) ??
+    tripletFromDays.tomorrow ??
+    (isEggs || isPoultryLive ? null : parseMarketAmount(activeRate?.nextValue));
   const loading =
     (isEggs || isPoultryLive) &&
-    (dashboardQuery.isPending || ((isEggs || isPoultryLive) && trendQuery.isPending));
+    (dashboardQuery.isPending ||
+      (isEggs && eggTripletSheetQuery.isPending) ||
+      (isPoultryLive && poultryTripletSheetQuery.isPending) ||
+      ((isEggs || isPoultryLive) && trendQuery.isPending));
 
   const selectZone = (name: string) => {
     setZone(name);
+    void queryClient.invalidateQueries({ queryKey: ["market", "dashboard", name] });
+    void queryClient.invalidateQueries({ queryKey: ["market", "sheet", name] });
+    void queryClient.invalidateQueries({ queryKey: ["market", "poultry-sheet"] });
     if (liveEnabled) {
       void setMarketZone.mutateAsync(name).catch(() => undefined);
     }
@@ -332,7 +404,7 @@ export function RateDetailModal({
             <Text style={{ color: theme.muted, fontFamily: "Poppins_500Medium", fontSize: 12, textTransform: "uppercase" }}>
               {isEggs
                 ? t("NECC suggested · per 100 eggs")
-                : isPoultryLive && livePoultry
+                : isPoultryLive && liveEnabled
                   ? t("Live hub rate · per bird")
                   : t("Sample preview rates")}
             </Text>

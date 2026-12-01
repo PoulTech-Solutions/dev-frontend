@@ -1,5 +1,8 @@
 # Backend API mapping (auth + market)
 
+For the full **user-role → screen/modal → exact API** catalogue (Mitra, billing, admin), see [`FRONTEND_IMPLEMENTATION.md`](./FRONTEND_IMPLEMENTATION.md).  
+For a **feature inventory by user/module** and **where demo data is used**, see [`FRONTEND_FEATURES_BY_USER_AND_MODULE.md`](./FRONTEND_FEATURES_BY_USER_AND_MODULE.md).
+
 **API root:** `EXPO_PUBLIC_API_URL` → `http://localhost:8000/api/v1`
 
 Local dev uses `http://localhost:8000/api/v1` by default (mock auth off). Copy `frontend/.env.example` → `frontend/.env` and set:

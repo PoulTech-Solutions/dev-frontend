@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { CartSheet } from "../../../components/marketplace/CartSheet";
@@ -13,7 +13,15 @@ import { PictureSymbol, type PictureName } from "../../../components/ui/PictureS
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
-import { addProduct, loadProducts, type SavedProduct } from "../../../services/localRecords";
+import {
+  createSellerProduct,
+  listMarketplaceProducts,
+  listSellerProducts,
+  marketplaceErrorMessage,
+  toMarketProduct,
+  type MarketplaceCategory,
+  type MarketplaceProductDto,
+} from "../../../services/marketplaceService";
 import { pickImage } from "../../../services/pickImage";
 import { useAuthStore } from "../../../store/useAuthStore";
 import {
@@ -22,11 +30,11 @@ import {
   type MarketProduct,
 } from "../../../store/useCartStore";
 import { useSubscriptionStore } from "../../../store/useSubscriptionStore";
-import { DEMO_PRODUCTS } from "../../../utils/demoData";
 import { useLanguage } from "../../../utils/i18n";
 
 const CATEGORIES = ["All", "Chicks", "Feed", "Equipment"] as const;
 type Category = (typeof CATEGORIES)[number];
+const SELL_CATEGORIES: MarketplaceCategory[] = ["Chicks", "Feed", "Equipment"];
 
 export default function MarketplaceFeedScreen() {
   const router = useRouter();
@@ -46,17 +54,25 @@ export default function MarketplaceFeedScreen() {
   const addItem = useCartStore((state) => state.addItem);
   const setQuantity = useCartStore((state) => state.setQuantity);
 
-  const [listings, setListings] = useState<SavedProduct[]>([]);
+  const [catalog, setCatalog] = useState<MarketProduct[]>([]);
+  const [listings, setListings] = useState<MarketplaceProductDto[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
   const [productOpen, setProductOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [detail, setDetail] = useState<MarketProduct | null>(null);
   const [productName, setProductName] = useState("");
   const [productPrice, setProductPrice] = useState("");
+  const [productUnit, setProductUnit] = useState("each");
+  const [productCategory, setProductCategory] = useState<MarketplaceCategory>("Feed");
+  const [productDescription, setProductDescription] = useState("");
+  const [productStock, setProductStock] = useState("10");
   const [dealerName, setDealerName] = useState("");
   const [dealerPhone, setDealerPhone] = useState("");
   const [productImage, setProductImage] = useState("");
   const [note, setNote] = useState("");
-  const [mode, setMode] = useState<"purchase" | "sell">(requestedMode === "sell" ? "sell" : "purchase");
+  const [mode, setMode] = useState<"purchase" | "sell" | "orders">(
+    requestedMode === "sell" ? "sell" : requestedMode === "orders" ? "orders" : "purchase",
+  );
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category>("All");
 
@@ -66,31 +82,47 @@ export default function MarketplaceFeedScreen() {
   const columns = isWide ? 4 : isTablet ? 3 : 2;
   const cardWidth = `${100 / columns}%` as const;
 
-  const catalog = useMemo(
-    () =>
-      DEMO_PRODUCTS.map(
-        (product): MarketProduct => ({
-          id: product.id,
-          name: product.name,
-          category: product.category,
-          description: product.description,
-          price: product.price,
-          unit: product.unit,
-          rating: product.rating,
-          stock: product.stock,
-          picture: product.picture,
-          dealerName: product.dealerName,
-          dealerPhone: product.dealerPhone,
-        }),
-      ),
-    [],
-  );
+  const loadCatalogue = useCallback(async () => {
+    setCatalogLoading(true);
+    try {
+      const page = await listMarketplaceProducts({
+        category: category === "All" ? undefined : category,
+        limit: 100,
+        offset: 0,
+      });
+      setCatalog(page.items.map(toMarketProduct));
+      setNote("");
+    } catch (error) {
+      setCatalog([]);
+      setNote(marketplaceErrorMessage(error, "Could not load marketplace products."));
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, [category]);
 
-  const visibleProducts = catalog.filter((product) => {
-    const matchesCategory = category === "All" || product.category === category;
-    const searchText = `${t(product.name)} ${t(product.category)} ${t(product.description)} ${product.dealerName}`.toLowerCase();
-    return matchesCategory && searchText.includes(query.toLowerCase().trim());
-  });
+  const loadSellerListings = useCallback(async () => {
+    if (!demoUser?.id || !canSell) {
+      setListings([]);
+      return;
+    }
+    try {
+      const page = await listSellerProducts({ limit: 100, offset: 0 });
+      setListings(page.items);
+    } catch (error) {
+      setListings([]);
+      setNote(marketplaceErrorMessage(error, "Could not load your listings."));
+    }
+  }, [canSell, demoUser?.id]);
+
+  const visibleProducts = useMemo(() => {
+    const needle = query.toLowerCase().trim();
+    if (!needle) return catalog;
+    return catalog.filter((product) => {
+      const haystack =
+        `${t(product.name)} ${t(product.category)} ${t(product.description)} ${product.dealerName}`.toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [catalog, query, t]);
 
   const qtyById = useMemo(() => {
     const map: Record<string, number> = {};
@@ -104,46 +136,70 @@ export default function MarketplaceFeedScreen() {
   const showFloatingCart = mode === "purchase" && itemCount > 0;
 
   useEffect(() => {
-    setMode(requestedMode === "sell" ? "sell" : "purchase");
+    setMode(requestedMode === "sell" ? "sell" : requestedMode === "orders" ? "orders" : "purchase");
   }, [requestedMode]);
 
   useEffect(() => {
     if (!demoUser?.id) return;
     void hydratePlan(demoUser.id);
     void hydrateCart(demoUser.id);
-    void loadProducts(demoUser.id).then(setListings).catch(() => setNote("Could not load products."));
   }, [demoUser?.id, hydratePlan, hydrateCart]);
+
+  useEffect(() => {
+    if (!demoUser?.id) return;
+    if (mode === "purchase") void loadCatalogue();
+    if (mode === "sell" && canSell) void loadSellerListings();
+  }, [demoUser?.id, mode, canSell, loadCatalogue, loadSellerListings]);
 
   const saveProduct = async () => {
     if (!demoUser?.id) return;
     const price = Number(productPrice);
+    const stockQty = Number(productStock);
     if (!productName.trim() || !Number.isFinite(price) || price <= 0) {
       setNote("Enter a product name and price.");
       return;
     }
-    if (!productImage) {
-      setNote("Choose a product photo.");
+    if (!productUnit.trim()) {
+      setNote("Enter a unit (for example each, per bag).");
       return;
     }
-    const product: SavedProduct = {
-      id: `product-${Date.now()}`,
-      userId: demoUser.id,
-      name: productName.trim(),
-      price,
-      imageUri: productImage,
-      dealerName: dealerName.trim(),
-      dealerPhone: dealerPhone.trim(),
-      source: "user",
-    };
-    await addProduct(product);
-    setListings((current) => [...current, product]);
-    setProductName("");
-    setProductPrice("");
-    setDealerName("");
-    setDealerPhone("");
-    setProductImage("");
-    setNote("");
-    setProductOpen(false);
+    if (!dealerName.trim() || dealerPhone.trim().length < 10) {
+      setNote("Enter dealer name and a valid phone.");
+      return;
+    }
+    if (!Number.isFinite(stockQty) || stockQty < 0) {
+      setNote("Enter a valid stock quantity.");
+      return;
+    }
+    try {
+      await createSellerProduct({
+        name: productName.trim(),
+        category: productCategory,
+        description: productDescription.trim(),
+        price,
+        unit: productUnit.trim(),
+        picture: "sack",
+        image_url: productImage || null,
+        stock_qty: stockQty,
+        dealer_name: dealerName.trim(),
+        dealer_phone: dealerPhone.trim(),
+        status: "active",
+      });
+      setProductName("");
+      setProductPrice("");
+      setProductUnit("each");
+      setProductCategory("Feed");
+      setProductDescription("");
+      setProductStock("10");
+      setDealerName("");
+      setDealerPhone("");
+      setProductImage("");
+      setNote("");
+      setProductOpen(false);
+      await loadSellerListings();
+    } catch (error) {
+      setNote(marketplaceErrorMessage(error, "Could not save product."));
+    }
   };
 
   return (
@@ -165,14 +221,51 @@ export default function MarketplaceFeedScreen() {
               subtitle={
                 mode === "purchase"
                   ? t("Order poultry supplies — add to cart and checkout.")
-                  : t("Manage products you would like to offer to the community.")
+                  : mode === "orders"
+                    ? t("Orders you paid for in the marketplace.")
+                    : t("Manage products you would like to offer to the community.")
               }
               tone="blue"
               trailing={
-                mode === "purchase" ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8, justifyContent: "flex-end" }}>
+                  <Pressable
+                    accessibilityLabel={t("My orders")}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setMode("orders");
+                      setQuery("");
+                      setCategory("All");
+                    }}
+                    style={{
+                      minHeight: 40,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      borderRadius: 12,
+                      backgroundColor: mode === "orders" ? "#EFF6FF" : colors.card,
+                      borderWidth: 1,
+                      borderColor: mode === "orders" ? "#1D4ED8" : colors.line,
+                      paddingHorizontal: 12,
+                      gap: 6,
+                    }}
+                  >
+                    <Ionicons color={mode === "orders" ? "#1D4ED8" : colors.ink} name="receipt-outline" size={18} />
+                    <Text
+                      style={{
+                        color: mode === "orders" ? "#1D4ED8" : colors.ink,
+                        fontFamily: "Poppins_700Bold",
+                        fontSize: 12,
+                      }}
+                    >
+                      {orders.length ? `${t("Orders")} (${n(orders.length)})` : t("Orders")}
+                    </Text>
+                  </Pressable>
                   <Pressable
                     accessibilityLabel={t("Open cart")}
-                    onPress={() => setCartOpen(true)}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setMode("purchase");
+                      setCartOpen(true);
+                    }}
                     style={{
                       minHeight: 40,
                       flexDirection: "row",
@@ -186,74 +279,96 @@ export default function MarketplaceFeedScreen() {
                     }}
                   >
                     <Ionicons color={itemCount ? "#FFFFFF" : colors.ink} name="cart-outline" size={18} />
-                    <Text style={{ color: itemCount ? "#FFFFFF" : colors.ink, fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                    <Text
+                      style={{
+                        color: itemCount ? "#FFFFFF" : colors.ink,
+                        fontFamily: "Poppins_700Bold",
+                        fontSize: 12,
+                      }}
+                    >
                       {itemCount ? n(itemCount) : t("Cart")}
                     </Text>
                   </Pressable>
-                ) : null
+                </View>
               }
             />
 
             <View
               style={{
                 flexDirection: "row",
-                alignSelf: "flex-start",
-                marginBottom: 16,
-                borderRadius: 14,
-                backgroundColor: colors.line,
-                padding: 4,
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 10,
+                marginBottom: 12,
               }}
             >
-              {(["purchase", "sell"] as const).map((item) => {
-                const selected = mode === item;
-                return (
-                  <Pressable
-                    key={item}
-                    accessibilityLabel={t(item === "purchase" ? "Purchase products" : "Sell products")}
-                    onPress={() => {
-                      setMode(item);
-                      setQuery("");
-                      setCategory("All");
-                    }}
-                    style={{
-                      minWidth: 112,
-                      minHeight: 40,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: 11,
-                      backgroundColor: selected ? colors.card : "transparent",
-                    }}
-                  >
-                    <Text
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexShrink: 0,
+                  borderRadius: 14,
+                  backgroundColor: colors.line,
+                  padding: 4,
+                  gap: 2,
+                }}
+              >
+                {(
+                  [
+                    { key: "purchase", label: t("Shop") },
+                    { key: "sell", label: t("Sell") },
+                  ] as const
+                ).map((item) => {
+                  const selected = mode === item.key;
+                  return (
+                    <Pressable
+                      key={item.key}
+                      accessibilityLabel={item.label}
+                      onPress={() => {
+                        setMode(item.key);
+                        setQuery("");
+                        setCategory("All");
+                      }}
                       style={{
-                        color: selected ? colors.accent : colors.muted,
-                        fontFamily: selected ? "Poppins_600SemiBold" : "Poppins_500Medium",
-                        fontSize: 12,
-                        textTransform: "capitalize",
+                        minWidth: 88,
+                        minHeight: 40,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderRadius: 11,
+                        backgroundColor: selected ? colors.card : "transparent",
+                        paddingHorizontal: 12,
                       }}
                     >
-                      {t(item)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+                      <Text
+                        style={{
+                          color: selected ? colors.accent : colors.muted,
+                          fontFamily: selected ? "Poppins_600SemiBold" : "Poppins_500Medium",
+                          fontSize: 12,
+                        }}
+                      >
+                        {item.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            {mode === "purchase" ? (
-              <>
+              {mode === "purchase" ? (
                 <View
                   style={{
-                    height: 52,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    minWidth: isTablet ? 220 : "100%",
+                    height: 48,
                     flexDirection: "row",
                     alignItems: "center",
                     borderWidth: 1,
                     borderColor: colors.line,
-                    borderRadius: 16,
+                    borderRadius: 14,
                     backgroundColor: colors.card,
-                    paddingHorizontal: 15,
+                    paddingHorizontal: 12,
                   }}
                 >
-                  <Ionicons color={colors.muted} name="search-outline" size={19} />
+                  <Ionicons color={colors.muted} name="search-outline" size={18} />
                   <TextInput
                     accessibilityLabel={t("Search marketplace")}
                     autoCapitalize="none"
@@ -261,17 +376,27 @@ export default function MarketplaceFeedScreen() {
                     placeholder={t("Search products, feed, chicks…")}
                     placeholderTextColor="#94A3B8"
                     returnKeyType="search"
-                    style={{ flex: 1, marginLeft: 10, color: colors.ink, fontFamily: "Poppins_400Regular", fontSize: 13 }}
+                    style={{
+                      flex: 1,
+                      marginLeft: 8,
+                      color: colors.ink,
+                      fontFamily: "Poppins_400Regular",
+                      fontSize: 13,
+                    }}
                     value={query}
                   />
                   {query ? (
-                    <Pressable onPress={() => setQuery("")} style={{ padding: 5 }}>
+                    <Pressable onPress={() => setQuery("")} style={{ padding: 4 }}>
                       <Ionicons color={colors.muted} name="close-circle" size={18} />
                     </Pressable>
                   ) : null}
                 </View>
+              ) : null}
+            </View>
 
-                <ScrollView horizontal contentContainerStyle={{ gap: 9, paddingVertical: 16 }} showsHorizontalScrollIndicator={false}>
+            {mode === "purchase" ? (
+              <>
+                <ScrollView horizontal contentContainerStyle={{ gap: 9, paddingBottom: 16 }} showsHorizontalScrollIndicator={false}>
                   {CATEGORIES.map((item) => {
                     const selected = item === category;
                     return (
@@ -302,27 +427,10 @@ export default function MarketplaceFeedScreen() {
                   })}
                 </ScrollView>
 
-                {orders.length ? (
-                  <Pressable
-                    onPress={() => setCartOpen(true)}
-                    style={{
-                      marginBottom: 14,
-                      borderRadius: 14,
-                      borderWidth: 1,
-                      borderColor: colors.line,
-                      backgroundColor: colors.card,
-                      paddingHorizontal: 14,
-                      paddingVertical: 12,
-                      flexDirection: "row",
-                      alignItems: "center",
-                    }}
-                  >
-                    <Ionicons color={colors.accent} name="receipt-outline" size={18} />
-                    <Text style={{ marginLeft: 8, flex: 1, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                      {n(orders.length)} {t("recent orders")} · {t("Last")}: ₹{n(orders[0]?.total ?? 0)}
-                    </Text>
-                    <Ionicons color={colors.muted} name="chevron-forward" size={16} />
-                  </Pressable>
+                {note && mode === "purchase" ? (
+                  <Text style={{ marginBottom: 10, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                    {t(note)}
+                  </Text>
                 ) : null}
 
                 {visibleProducts.length ? (
@@ -333,18 +441,95 @@ export default function MarketplaceFeedScreen() {
                           compact={!isTablet}
                           product={product}
                           quantityInCart={qtyById[product.id] ?? 0}
-                          onAdd={() => addItem(product, 1)}
-                          onIncrease={() => setQuantity(product.id, (qtyById[product.id] ?? 0) + 1)}
-                          onDecrease={() => setQuantity(product.id, (qtyById[product.id] ?? 0) - 1)}
+                          onAdd={() => void addItem(product, 1)}
+                          onIncrease={() => void setQuantity(product.id, (qtyById[product.id] ?? 0) + 1)}
+                          onDecrease={() => void setQuantity(product.id, (qtyById[product.id] ?? 0) - 1)}
                           onOpen={() => setDetail(product)}
                         />
                       </View>
                     ))}
                   </View>
                 ) : (
-                  <EmptyState icon="search-outline" title="No matching products" description="Try another search or category." />
+                  <EmptyState
+                    icon="search-outline"
+                    title={catalogLoading ? "Loading products…" : "No matching products"}
+                    description={
+                      catalogLoading
+                        ? "Fetching the live marketplace catalogue."
+                        : "Try another search or category."
+                    }
+                  />
                 )}
               </>
+            ) : mode === "orders" ? (
+              orders.length ? (
+                <View style={{ gap: 12 }}>
+                  {orders.map((order) => (
+                    <View
+                      key={order.id}
+                      style={{
+                        borderWidth: 1,
+                        borderColor: colors.line,
+                        borderRadius: 16,
+                        backgroundColor: colors.card,
+                        padding: 14,
+                        gap: 8,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
+                            {t("Order")} {order.id.slice(0, 8)}
+                          </Text>
+                          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                            {new Date(order.createdAt).toLocaleString()} · {t(order.status)}
+                          </Text>
+                        </View>
+                        <View
+                          style={{
+                            borderRadius: 8,
+                            backgroundColor: "#DCFCE7",
+                            paddingHorizontal: 8,
+                            paddingVertical: 4,
+                          }}
+                        >
+                          <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                            {t(order.status)}
+                          </Text>
+                        </View>
+                      </View>
+                      <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                        {n(order.itemCount)} {t("items")} · ₹{n(order.total)}
+                        {order.tax ? ` (${t("incl. GST")})` : ""}
+                      </Text>
+                      {order.items.slice(0, 4).map((item) => (
+                        <Text
+                          key={`${order.id}-${item.productId}`}
+                          style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}
+                        >
+                          {n(item.quantity)}× {t(item.name)}
+                        </Text>
+                      ))}
+                      {order.paymentId ? (
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                          {t("Payment")}: {order.paymentMethod?.toUpperCase() ?? "—"} · {order.paymentId}
+                        </Text>
+                      ) : null}
+                      {order.phone ? (
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                          {t("Phone number")}: {order.phone}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <EmptyState
+                  icon="receipt-outline"
+                  title="No orders yet"
+                  description="Shop products, pay at checkout, and your orders will show here."
+                />
+              )
             ) : demoUser ? (
               canSell ? (
                 <>
@@ -358,27 +543,43 @@ export default function MarketplaceFeedScreen() {
                       <Ionicons color="#FFFFFF" name="add" size={28} />
                     </Pressable>
                   </View>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
-                    {listings.map((listing) => (
-                      <View key={listing.id} style={{ width: width >= 720 ? "50%" : "100%", padding: 6 }}>
-                        <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card, overflow: "hidden" }}>
-                          {listing.imageUri ? (
-                            <Image contentFit="cover" source={{ uri: listing.imageUri }} style={{ width: "100%", height: 140 }} />
-                          ) : (
-                            <View style={{ height: 140, alignItems: "center", justifyContent: "center", backgroundColor: colors.cardSoft }}>
-                              <PictureSymbol name={listing.name.includes("Broiler") ? "chicken" : "egg"} size={84} />
+                  {note && mode === "sell" ? (
+                    <Text style={{ marginBottom: 10, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                      {t(note)}
+                    </Text>
+                  ) : null}
+                  {listings.length ? (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
+                      {listings.map((listing) => (
+                        <View key={listing.id} style={{ width: width >= 720 ? "50%" : "100%", padding: 6 }}>
+                          <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card, overflow: "hidden" }}>
+                            {listing.image_url ? (
+                              <Image contentFit="cover" source={{ uri: listing.image_url }} style={{ width: "100%", height: 140 }} />
+                            ) : (
+                              <View style={{ height: 140, alignItems: "center", justifyContent: "center", backgroundColor: colors.cardSoft }}>
+                                <PictureSymbol name={(listing.picture as PictureName) || "sack"} size={84} />
+                              </View>
+                            )}
+                            <View style={{ padding: 12 }}>
+                              <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>{t(listing.name)}</Text>
+                              <Text style={{ marginTop: 4, color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 18 }}>₹{n(listing.price)}</Text>
+                              <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 13 }}>
+                                {listing.category} · {listing.stock} · {listing.status}
+                              </Text>
+                              <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 13 }}>{listing.dealer_name}</Text>
+                              <Text style={{ marginTop: 2, color: "#0369A1", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{n(listing.dealer_phone)}</Text>
                             </View>
-                          )}
-                          <View style={{ padding: 12 }}>
-                            <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>{t(listing.name)}</Text>
-                            <Text style={{ marginTop: 4, color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 18 }}>₹{n(listing.price)}</Text>
-                            <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 13 }}>{listing.dealerName}</Text>
-                            <Text style={{ marginTop: 2, color: "#0369A1", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{n(listing.dealerPhone)}</Text>
                           </View>
                         </View>
-                      </View>
-                    ))}
-                  </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <EmptyState
+                      icon="cube-outline"
+                      title="No listings yet"
+                      description="Add a product to start selling on the marketplace."
+                    />
+                  )}
                 </>
               ) : (
                 <View style={{ borderRadius: 18, backgroundColor: "#DCFCE7", padding: 18 }}>
@@ -453,7 +654,12 @@ export default function MarketplaceFeedScreen() {
         ) : null}
       </View>
 
-      <CartSheet defaultPhone={demoUser?.phone ?? ""} onClose={() => setCartOpen(false)} visible={cartOpen} />
+      <CartSheet
+        defaultPhone={demoUser?.phone ?? ""}
+        visible={cartOpen}
+        onClose={() => setCartOpen(false)}
+        onViewOrders={() => setMode("orders")}
+      />
 
       <FormModal onClose={() => setDetail(null)} size="large" title={detail ? detail.name : "Product"} visible={Boolean(detail)}>
         {detail ? (
@@ -473,7 +679,7 @@ export default function MarketplaceFeedScreen() {
             <View style={{ flexDirection: "row", gap: 8, marginTop: 4 }}>
               <Pressable
                 onPress={() => {
-                  addItem(detail, 1);
+                  void addItem(detail, 1);
                   setDetail(null);
                 }}
                 style={{ flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}
@@ -482,7 +688,7 @@ export default function MarketplaceFeedScreen() {
               </Pressable>
               <Pressable
                 onPress={() => {
-                  addItem(detail, 1);
+                  void addItem(detail, 1);
                   setDetail(null);
                   setCartOpen(true);
                 }}
@@ -505,69 +711,118 @@ export default function MarketplaceFeedScreen() {
       </FormModal>
 
       <FormModal onClose={() => setProductOpen(false)} title="Add a product" visible={productOpen}>
-        <View style={{ gap: 10 }}>
-          <Pressable
-            accessibilityLabel={t("Add photo")}
-            onPress={() =>
-              void pickImage()
-                .then((uri) => uri && setProductImage(uri))
-                .catch((error: unknown) => setNote(error instanceof Error ? error.message : "Choose a product photo."))
-            }
-            style={{
-              minHeight: 120,
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: 16,
-              borderWidth: 1,
-              borderStyle: "dashed",
-              borderColor: "#94A3B8",
-              backgroundColor: colors.cardSoft,
-            }}
-          >
-            {productImage ? (
-              <Image contentFit="cover" source={{ uri: productImage }} style={{ width: "100%", height: 140, borderRadius: 16 }} />
-            ) : (
-              <>
-                <Ionicons color="#15803D" name="camera" size={28} />
-                <Text style={{ marginTop: 6, color: "#15803D", fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>{t("Add photo")}</Text>
-              </>
-            )}
-          </Pressable>
-          <TextInput
-            onChangeText={setProductName}
-            placeholder={t("Product name")}
-            placeholderTextColor="#94A3B8"
-            style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
-            value={productName}
-          />
-          <TextInput
-            keyboardType="decimal-pad"
-            onChangeText={setProductPrice}
-            placeholder={t("Price")}
-            placeholderTextColor="#94A3B8"
-            style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
-            value={productPrice}
-          />
-          <TextInput
-            onChangeText={setDealerName}
-            placeholder={t("Dealer name")}
-            placeholderTextColor="#94A3B8"
-            style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
-            value={dealerName}
-          />
-          <TextInput
-            keyboardType="phone-pad"
-            onChangeText={setDealerPhone}
-            placeholder={t("Dealer phone")}
-            placeholderTextColor="#94A3B8"
-            style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
-            value={dealerPhone}
-          />
-          {note ? <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(note)}</Text> : null}
-          <Pressable onPress={() => void saveProduct()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: "#15803D" }}>
-            <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save product")}</Text>
-          </Pressable>
-        </View>
+        <ScrollView style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false}>
+          <View style={{ gap: 10 }}>
+            <Pressable
+              accessibilityLabel={t("Add photo")}
+              onPress={() =>
+                void pickImage()
+                  .then((uri) => uri && setProductImage(uri))
+                  .catch((error: unknown) => setNote(error instanceof Error ? error.message : "Choose a product photo."))
+              }
+              style={{
+                minHeight: 120,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 16,
+                borderWidth: 1,
+                borderStyle: "dashed",
+                borderColor: "#94A3B8",
+                backgroundColor: colors.cardSoft,
+              }}
+            >
+              {productImage ? (
+                <Image contentFit="cover" source={{ uri: productImage }} style={{ width: "100%", height: 140, borderRadius: 16 }} />
+              ) : (
+                <>
+                  <Ionicons color="#15803D" name="camera" size={28} />
+                  <Text style={{ marginTop: 6, color: "#15803D", fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>{t("Add photo")}</Text>
+                </>
+              )}
+            </Pressable>
+            <TextInput
+              onChangeText={setProductName}
+              placeholder={t("Product name")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={productName}
+            />
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {SELL_CATEGORIES.map((item) => {
+                const selected = productCategory === item;
+                return (
+                  <Pressable
+                    key={item}
+                    onPress={() => setProductCategory(item)}
+                    style={{
+                      minHeight: 36,
+                      justifyContent: "center",
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: selected ? "#15803D" : colors.line,
+                      backgroundColor: selected ? "#DCFCE7" : colors.card,
+                      paddingHorizontal: 12,
+                    }}
+                  >
+                    <Text style={{ color: selected ? "#14532D" : colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                      {t(item)}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <TextInput
+              onChangeText={setProductDescription}
+              placeholder={t("Description")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 72, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={productDescription}
+              multiline
+            />
+            <TextInput
+              keyboardType="decimal-pad"
+              onChangeText={setProductPrice}
+              placeholder={t("Price")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={productPrice}
+            />
+            <TextInput
+              onChangeText={setProductUnit}
+              placeholder={t("Unit (each, per bag…)")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={productUnit}
+            />
+            <TextInput
+              keyboardType="number-pad"
+              onChangeText={setProductStock}
+              placeholder={t("Stock quantity")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={productStock}
+            />
+            <TextInput
+              onChangeText={setDealerName}
+              placeholder={t("Dealer name")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={dealerName}
+            />
+            <TextInput
+              keyboardType="phone-pad"
+              onChangeText={setDealerPhone}
+              placeholder={t("Dealer phone")}
+              placeholderTextColor="#94A3B8"
+              style={{ minHeight: 48, borderWidth: 1, borderColor: colors.line, borderRadius: 12, paddingHorizontal: 12, color: colors.ink, backgroundColor: colors.cardSoft }}
+              value={dealerPhone}
+            />
+            {note ? <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(note)}</Text> : null}
+            <Pressable onPress={() => void saveProduct()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: "#15803D" }}>
+              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save product")}</Text>
+            </Pressable>
+          </View>
+        </ScrollView>
       </FormModal>
     </SafeAreaView>
   );

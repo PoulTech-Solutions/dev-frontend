@@ -5,7 +5,18 @@ import {
   sortRecords,
 } from "../utils/farmRecordCalc";
 import { resolvePhase } from "../utils/farmRecordPhases";
-import { emptyFlockBook, type ShedDailyRecord, type ShedFlockBook } from "../utils/farmRecordTypes";
+import {
+  mergeTypeFieldsIntoMitraPayload,
+  readTypeFieldsFromMitraData,
+  resolveDailyProfile,
+  type DailyRecordProfile,
+} from "../utils/mitraDailyProfiles";
+import {
+  emptyFlockBook,
+  type LocalHatcheryBatch,
+  type ShedDailyRecord,
+  type ShedFlockBook,
+} from "../utils/farmRecordTypes";
 import type { FarmPortfolioSummary, SavedFarm, SavedShed } from "./localRecords";
 import {
   createFarmUnit,
@@ -16,6 +27,7 @@ import {
   type FarmUnit,
   type FarmUnitCreateRequest,
   type FarmUnitType,
+  type HatcheryBatch,
   type MitraDailyRecord,
   updateDailyRecord,
   updateFarmUnit,
@@ -73,11 +85,17 @@ function num(value: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function profileForFarmType(farmType: FarmUnitType | string | undefined): DailyRecordProfile {
+  return resolveDailyProfile(farmType);
+}
+
 export function mitraRecordToShedDaily(
   record: MitraDailyRecord,
   hatchDate: string,
+  farmType?: FarmUnitType | string,
 ): ShedDailyRecord {
   const data = record.data ?? {};
+  const profile = profileForFarmType(farmType);
   const opening = num(data.opening_birds, num(data.closing_birds));
   const mortality = num(data.mortality);
   const feedKg = num(data.feed_kg);
@@ -110,10 +128,15 @@ export function mitraRecordToShedDaily(
     operationsVaccination: parsed.operationsVaccination,
     medication: parsed.medication,
     remark: parsed.remark,
+    typeData: readTypeFieldsFromMitraData(data, profile),
   };
 }
 
-export function shedDailyToMitraPayload(record: ShedDailyRecord): Record<string, unknown> {
+export function shedDailyToMitraPayload(
+  record: ShedDailyRecord,
+  farmType?: FarmUnitType | string,
+): Record<string, unknown> {
+  const profile = profileForFarmType(farmType);
   const closing = Math.max(0, record.flockSize - Math.max(0, record.mortality));
   const payload: Record<string, unknown> = {
     age_days: record.dayNumber,
@@ -134,12 +157,12 @@ export function shedDailyToMitraPayload(record: ShedDailyRecord): Record<string,
     remark: record.remark,
   });
   if (remarks) payload.remarks = remarks;
-  return payload;
+  return mergeTypeFieldsIntoMitraPayload(payload, record.typeData, profile);
 }
 
 export function unitToFlockBook(unit: FarmUnit, daily: MitraDailyRecord[]): ShedFlockBook {
   const hatchDate = unit.hatch_date || new Date().toISOString().slice(0, 10);
-  const records = sortRecords(daily.map((row) => mitraRecordToShedDaily(row, hatchDate)));
+  const records = sortRecords(daily.map((row) => mitraRecordToShedDaily(row, hatchDate, unit.farm_type)));
   const last = records[records.length - 1];
   return emptyFlockBook({
     hatchDate,
@@ -169,6 +192,7 @@ export function unitToSavedFarm(unit: FarmUnit, daily: MitraDailyRecord[] = []):
     name: unit.name,
     place: placeFromUnit(unit),
     source: "user",
+    farmType: unit.farm_type,
     sheds: [shed],
   };
 }
@@ -268,11 +292,12 @@ export async function saveMitraFlockSetup(
 export async function saveMitraDailyEntry(
   unitId: string,
   record: ShedDailyRecord,
-  opts?: { isEdit?: boolean },
+  opts?: { isEdit?: boolean; farmType?: FarmUnitType | string },
 ): Promise<{ farm: SavedFarm; shed: SavedShed }> {
+  const farmType = opts?.farmType ?? (await getFarmUnit(unitId)).farm_type;
   const payload = {
     record_date: record.date,
-    data: shedDailyToMitraPayload(record),
+    data: shedDailyToMitraPayload(record, farmType),
   };
   const looksLikeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     record.id,
@@ -300,4 +325,64 @@ export async function removeMitraDailyEntry(
   const loaded = await loadMitraFarmShed(unitId);
   if (!loaded) throw new Error("Unit not found after delete");
   return { farm: loaded.farm, shed: loaded.shed };
+}
+
+const HATCHERY_KEY_MAP: Record<string, keyof LocalHatcheryBatch> = {
+  batch_code: "batchCode",
+  source_farm: "sourceFarm",
+  set_date: "setDate",
+  eggs_set: "eggsSet",
+  candling_date: "candlingDate",
+  candling_loss: "candlingLoss",
+  hatch_date: "hatchDate",
+  fertility_pct: "fertilityPct",
+  chicks_hatched: "chicksHatched",
+  grade_a: "gradeA",
+  grade_b: "gradeB",
+  cull_chicks: "cullChicks",
+  remarks: "remarks",
+};
+
+export function hatcheryBatchToApiData(batch: LocalHatcheryBatch): Record<string, unknown> {
+  const data: Record<string, unknown> = { batch_code: batch.batchCode.trim() };
+  if (batch.sourceFarm?.trim()) data.source_farm = batch.sourceFarm.trim();
+  if (batch.setDate?.trim()) data.set_date = batch.setDate.trim();
+  if (batch.eggsSet != null) data.eggs_set = batch.eggsSet;
+  if (batch.candlingDate?.trim()) data.candling_date = batch.candlingDate.trim();
+  if (batch.candlingLoss != null) data.candling_loss = batch.candlingLoss;
+  if (batch.hatchDate?.trim()) data.hatch_date = batch.hatchDate.trim();
+  if (batch.fertilityPct != null) data.fertility_pct = batch.fertilityPct;
+  if (batch.chicksHatched != null) data.chicks_hatched = batch.chicksHatched;
+  if (batch.gradeA != null) data.grade_a = batch.gradeA;
+  if (batch.gradeB != null) data.grade_b = batch.gradeB;
+  if (batch.cullChicks != null) data.cull_chicks = batch.cullChicks;
+  if (batch.remarks?.trim()) data.remarks = batch.remarks.trim();
+  return data;
+}
+
+export function apiHatcheryBatchToLocal(batch: HatcheryBatch): LocalHatcheryBatch {
+  const d = batch.data ?? {};
+  const local: LocalHatcheryBatch = {
+    id: batch.id,
+    batchCode: batch.batch_code || String(d.batch_code ?? ""),
+  };
+  for (const [apiKey, localKey] of Object.entries(HATCHERY_KEY_MAP)) {
+    if (apiKey === "batch_code") continue;
+    const raw = d[apiKey];
+    if (raw == null || raw === "") continue;
+    if (
+      localKey === "sourceFarm" ||
+      localKey === "setDate" ||
+      localKey === "candlingDate" ||
+      localKey === "hatchDate" ||
+      localKey === "remarks"
+    ) {
+      local[localKey] = String(raw);
+    } else if (localKey === "eggsSet" || localKey === "candlingLoss" || localKey === "fertilityPct" || localKey === "chicksHatched" || localKey === "gradeA" || localKey === "gradeB" || localKey === "cullChicks") {
+      const n = Number(raw);
+      if (Number.isFinite(n)) local[localKey] = n;
+    }
+  }
+  if (batch.batch_code && !local.batchCode) local.batchCode = batch.batch_code;
+  return local;
 }

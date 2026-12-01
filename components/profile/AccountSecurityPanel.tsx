@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "../ui/Button";
+import { StatusBanner } from "../ui/StatusBanner";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { getAuthErrorMessage, isMockAuthEnabled } from "../../hooks/useAuth";
 import {
@@ -13,7 +14,7 @@ import {
   type AuthSessionItem,
 } from "../../services/authService";
 import { useAuthStore } from "../../store/useAuthStore";
-import { getApiErrorMessage } from "../../utils/apiErrors";
+import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
 
 function Field({
@@ -77,6 +78,7 @@ export function AccountSecurityPanel() {
     staleTime: 30_000,
   });
 
+  const [emailOpen, setEmailOpen] = useState(false);
   const [emailNext, setEmailNext] = useState("");
   const [emailPassword, setEmailPassword] = useState("");
   const [emailOtpSession, setEmailOtpSession] = useState("");
@@ -121,7 +123,7 @@ export function AccountSecurityPanel() {
             (challenge.masked_destination ? ` (${challenge.masked_destination})` : ""),
       );
     } catch (error) {
-      setEmailNote(getApiErrorMessage(error) ?? getAuthErrorMessage(error));
+      setEmailNote(formatApiUserMessage(error, t, { fallback: getAuthErrorMessage(error) }));
     } finally {
       setEmailBusy(false);
     }
@@ -144,7 +146,7 @@ export function AccountSecurityPanel() {
       setEmailNote(t("Email updated. Other devices were signed out."));
       refreshSessions();
     } catch (error) {
-      setEmailNote(getApiErrorMessage(error) ?? getAuthErrorMessage(error));
+      setEmailNote(formatApiUserMessage(error, t, { fallback: getAuthErrorMessage(error) }));
     } finally {
       setEmailBusy(false);
     }
@@ -156,7 +158,7 @@ export function AccountSecurityPanel() {
       await revokeMySession(session.session_id);
       refreshSessions();
     } catch (error) {
-      setDeleteNote(getApiErrorMessage(error) ?? getAuthErrorMessage(error));
+      setDeleteNote(formatApiUserMessage(error, t, { fallback: getAuthErrorMessage(error) }));
     }
   };
 
@@ -172,7 +174,7 @@ export function AccountSecurityPanel() {
       setDeleteNote(result.message);
       await signOut();
     } catch (error) {
-      setDeleteNote(getApiErrorMessage(error) ?? getAuthErrorMessage(error));
+      setDeleteNote(formatApiUserMessage(error, t, { fallback: getAuthErrorMessage(error) }));
     } finally {
       setDeleteBusy(false);
     }
@@ -180,48 +182,110 @@ export function AccountSecurityPanel() {
 
   const sessions = sessionsQuery.data?.items ?? [];
 
+  const closeEmailForm = () => {
+    setEmailOpen(false);
+    setEmailNext("");
+    setEmailPassword("");
+    setEmailOtp("");
+    setEmailOtpSession("");
+    setEmailNote("");
+  };
+
   return (
     <View style={{ gap: 16 }}>
       <View style={{ gap: 8 }}>
-        <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 13 }}>{t("Change email")}</Text>
-        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, lineHeight: 16 }}>
-          {t("We verify the new address with a code. Your current password is required.")}
+        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12, lineHeight: 18 }}>
+          {t("Update email, review sessions, or deactivate this account.")}
         </Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-          <Field
-            label={t("New email")}
-            onChangeText={setEmailNext}
-            placeholder={t("you@example.com")}
-            value={emailNext}
-          />
-          <Field
-            label={t("Current password")}
-            onChangeText={setEmailPassword}
-            secureTextEntry
-            value={emailPassword}
-          />
-        </View>
-        {!emailOtpSession ? (
-          <Button
-            accessibilityLabel={t("Send email code")}
-            label="Send code"
-            loading={emailBusy}
-            onPress={() => void startEmail()}
-          />
-        ) : (
-          <View style={{ gap: 8 }}>
-            <Field label={t("Verification code")} onChangeText={setEmailOtp} placeholder={t("6 digits")} value={emailOtp} />
+        {!emailOpen ? (
+          <View style={{ alignSelf: "flex-start", minWidth: 150 }}>
             <Button
-              accessibilityLabel={t("Confirm new email")}
-              label="Confirm email"
-              loading={emailBusy}
-              onPress={() => void confirmEmail()}
+              accessibilityLabel={t("Change email")}
+              label={t("Change email")}
+              onPress={() => {
+                setEmailNote("");
+                setEmailOpen(true);
+              }}
             />
           </View>
+        ) : (
+          <View style={{ gap: 8 }}>
+            <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 13 }}>{t("Change email")}</Text>
+            <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, lineHeight: 16 }}>
+              {t("We verify the new address with a code. Your current password is required.")}
+            </Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              <Field
+                label={t("New email")}
+                onChangeText={setEmailNext}
+                placeholder={t("you@example.com")}
+                value={emailNext}
+              />
+              <Field
+                label={t("Current password")}
+                onChangeText={setEmailPassword}
+                secureTextEntry={false}
+                value={emailPassword}
+              />
+            </View>
+            {!emailOtpSession ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                <View style={{ minWidth: 140, flexGrow: 1 }}>
+                  <Button
+                    accessibilityLabel={t("Send email code")}
+                    label="Send code"
+                    loading={emailBusy}
+                    onPress={() => void startEmail()}
+                  />
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={closeEmailForm}
+                  style={{ justifyContent: "center", paddingHorizontal: 10, minHeight: 44 }}
+                >
+                  <Text style={{ color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                    {t("Cancel")}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={{ gap: 8 }}>
+                <Field
+                  label={t("Verification code")}
+                  onChangeText={setEmailOtp}
+                  placeholder={t("6 digits")}
+                  value={emailOtp}
+                />
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <View style={{ minWidth: 140, flexGrow: 1 }}>
+                    <Button
+                      accessibilityLabel={t("Confirm new email")}
+                      label="Confirm email"
+                      loading={emailBusy}
+                      onPress={() => void confirmEmail()}
+                    />
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={closeEmailForm}
+                    style={{ justifyContent: "center", paddingHorizontal: 10, minHeight: 44 }}
+                  >
+                    <Text style={{ color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                      {t("Cancel")}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+            {emailNote ? (
+              <StatusBanner
+                message={emailNote}
+                onDismiss={() => setEmailNote("")}
+                variant={/sent|updated|changed|success/i.test(emailNote) ? "success" : "error"}
+              />
+            ) : null}
+          </View>
         )}
-        {emailNote ? (
-          <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>{emailNote}</Text>
-        ) : null}
       </View>
 
       <View style={{ height: 1, backgroundColor: colors.line }} />
@@ -332,7 +396,7 @@ export function AccountSecurityPanel() {
           </View>
         )}
         {deleteNote ? (
-          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{deleteNote}</Text>
+          <StatusBanner message={deleteNote} onDismiss={() => setDeleteNote("")} variant="error" />
         ) : null}
       </View>
     </View>

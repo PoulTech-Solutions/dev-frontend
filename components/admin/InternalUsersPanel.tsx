@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
 import {
   useAdminUsers,
@@ -11,7 +11,8 @@ import { useAppTheme } from "../../hooks/useAppTheme";
 import { useResendOtp } from "../../hooks/useAuth";
 import { useOtpResendCooldown } from "../../hooks/useOtpResendCooldown";
 import { useAuthStore } from "../../store/useAuthStore";
-import { getApiErrorMessage } from "../../utils/apiErrors";
+import { StatusBanner } from "../ui/StatusBanner";
+import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
 import { canManageAdmins, canManageStaff } from "../../utils/permissions";
 import type { AdminUserItem, InternalRole } from "../../services/adminService";
@@ -20,6 +21,17 @@ import { FormModal } from "../ui/FormModal";
 const REGULAR = "Poppins_400Regular";
 const SEMIBOLD = "Poppins_600SemiBold";
 const BOLD = "Poppins_700Bold";
+
+/** Directory section order — known roles first, anything else last. */
+const ROLE_GROUP_ORDER = [
+  "super_admin",
+  "admin",
+  "staff",
+  "farm_owner",
+  "farm_member",
+  "farmer",
+  "user",
+] as const;
 
 function displayName(row: AdminUserItem) {
   const name = `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim();
@@ -59,20 +71,45 @@ function Tag({
   );
 }
 
+function normalizeRoleKey(role: string) {
+  return role.trim().toLowerCase() || "other";
+}
+
 function roleTone(role: string): "blue" | "slate" | "green" {
-  const r = role.toLowerCase();
+  const r = normalizeRoleKey(role);
   if (r === "admin" || r === "super_admin") return "blue";
   if (r === "staff") return "green";
+  if (r === "farm_owner") return "blue";
   return "slate";
 }
 
 function roleLabel(role: string, t: (s: string) => string) {
-  const r = role.toLowerCase();
+  const r = normalizeRoleKey(role);
   if (r === "super_admin") return t("Super admin");
   if (r === "admin") return t("Admin");
   if (r === "staff") return t("Staff");
+  if (r === "farm_owner") return t("Farm owner");
+  if (r === "farm_member") return t("Farm member");
   if (r === "farmer" || r === "user") return t("Farmer");
   return role;
+}
+
+function roleGroupSortIndex(roleKey: string) {
+  const idx = ROLE_GROUP_ORDER.indexOf(roleKey as (typeof ROLE_GROUP_ORDER)[number]);
+  return idx === -1 ? ROLE_GROUP_ORDER.length : idx;
+}
+
+function groupUsersByRole(users: AdminUserItem[]) {
+  const buckets = new Map<string, AdminUserItem[]>();
+  for (const row of users) {
+    const key = normalizeRoleKey(row.role);
+    const list = buckets.get(key);
+    if (list) list.push(row);
+    else buckets.set(key, [row]);
+  }
+  return [...buckets.entries()]
+    .sort(([a], [b]) => roleGroupSortIndex(a) - roleGroupSortIndex(b) || a.localeCompare(b))
+    .map(([roleKey, items]) => ({ roleKey, items }));
 }
 
 export function InternalUsersPanel({
@@ -105,6 +142,7 @@ export function InternalUsersPanel({
   const [otpSessionId, setOtpSessionId] = useState("");
   const [masked, setMasked] = useState("");
   const [hint, setHint] = useState("");
+  const [selectedRole, setSelectedRole] = useState<string | null>(null);
 
   const fieldStyle = {
     borderWidth: 1,
@@ -190,6 +228,22 @@ export function InternalUsersPanel({
   const pending = startMutation.isPending || confirmMutation.isPending || resendOtp.isPending;
   const stepError = startMutation.error ?? confirmMutation.error ?? resendOtp.error;
   const users = listQuery.data?.pages.flatMap((page) => page.items) ?? [];
+  const roleGroups = useMemo(() => groupUsersByRole(users), [users]);
+  const activeRole =
+    selectedRole && roleGroups.some((g) => g.roleKey === selectedRole)
+      ? selectedRole
+      : (roleGroups[0]?.roleKey ?? null);
+  const activeGroup = roleGroups.find((g) => g.roleKey === activeRole) ?? null;
+
+  useEffect(() => {
+    if (!roleGroups.length) {
+      if (selectedRole !== null) setSelectedRole(null);
+      return;
+    }
+    if (!selectedRole || !roleGroups.some((g) => g.roleKey === selectedRole)) {
+      setSelectedRole(roleGroups[0].roleKey);
+    }
+  }, [roleGroups, selectedRole]);
 
   return (
     <View style={{ gap: 10 }}>
@@ -211,78 +265,159 @@ export function InternalUsersPanel({
         </View>
       ) : null}
 
-      {users.map((row) => (
-        <View
-          key={row.user_id}
-          style={{
-            flexDirection: "row",
-            flexWrap: "wrap",
-            alignItems: "center",
-            gap: 12,
-            borderWidth: 1,
-            borderColor: colors.line,
-            borderRadius: 12,
-            backgroundColor: "#FFFFFF",
-            paddingHorizontal: 14,
-            paddingVertical: 12,
-          }}
-        >
-          <View style={{ flex: 1, minWidth: 160, gap: 4 }}>
-            <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 14 }} numberOfLines={1}>
-              {displayName(row)}
-            </Text>
-            <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }} numberOfLines={1}>
-              {row.email}
-            </Text>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-              <Tag label={roleLabel(row.role, t)} tone={roleTone(row.role)} />
-              <Tag
-                label={row.is_email_verified ? t("Verified") : t("Not verified")}
-                tone={row.is_email_verified ? "green" : "amber"}
-              />
-              <Tag
-                label={row.is_active ? t("Active") : t("Deactivated")}
-                tone={row.is_active ? "green" : "red"}
-              />
-            </View>
+      {roleGroups.length > 0 ? (
+        <View style={{ gap: 10 }}>
+          <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+            {t("Choose a role to view people in that group.")}
+          </Text>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+            {roleGroups.map(({ roleKey, items }) => {
+              const selected = roleKey === activeRole;
+              return (
+                <Pressable
+                  key={roleKey}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={`${roleLabel(roleKey, t)}, ${items.length}`}
+                  onPress={() => setSelectedRole(roleKey)}
+                  style={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    minHeight: 36,
+                    borderRadius: 999,
+                    borderWidth: 1.5,
+                    borderColor: selected ? "#15803D" : colors.line,
+                    backgroundColor: selected ? "#F0FDF4" : "#FFFFFF",
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                  }}
+                >
+                  <Text
+                    style={{
+                      color: selected ? "#166534" : colors.ink,
+                      fontFamily: SEMIBOLD,
+                      fontSize: 12,
+                    }}
+                  >
+                    {roleLabel(roleKey, t)}
+                  </Text>
+                  <View
+                    style={{
+                      borderRadius: 999,
+                      backgroundColor: selected ? "#DCFCE7" : "#F1F5F9",
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                    }}
+                  >
+                    <Text
+                      style={{
+                        color: selected ? "#166534" : colors.muted,
+                        fontFamily: SEMIBOLD,
+                        fontSize: 10,
+                      }}
+                    >
+                      {items.length}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
           </View>
 
-          {canCreateAndManage ? (
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginLeft: "auto" }}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => statusMutation.mutate({ userId: row.user_id, isActive: !row.is_active })}
-                style={{
-                  borderRadius: 8,
-                  backgroundColor: "#EFF6FF",
-                  borderWidth: 1,
-                  borderColor: "#BFDBFE",
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                }}
-              >
-                <Text style={{ color: "#1D4ED8", fontFamily: SEMIBOLD, fontSize: 12 }}>
-                  {row.is_active ? t("Deactivate") : t("Reactivate")}
+          {activeGroup ? (
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 13 }}>
+                {roleLabel(activeGroup.roleKey, t)}
+                <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+                  {` · ${
+                    activeGroup.items.length === 1
+                      ? `1 ${t("user")}`
+                      : `${activeGroup.items.length} ${t("users")}`
+                  }`}
                 </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => deleteMutation.mutate(row.user_id)}
-                style={{
-                  borderRadius: 8,
-                  backgroundColor: "#FEF2F2",
-                  borderWidth: 1,
-                  borderColor: "#FECACA",
-                  paddingHorizontal: 12,
-                  paddingVertical: 8,
-                }}
-              >
-                <Text style={{ color: "#B91C1C", fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Delete")}</Text>
-              </Pressable>
+              </Text>
+
+              {activeGroup.items.map((row) => (
+                <View
+                  key={row.user_id}
+                  style={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    gap: 12,
+                    borderWidth: 1,
+                    borderColor: colors.line,
+                    borderRadius: 12,
+                    backgroundColor: "#FFFFFF",
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                  }}
+                >
+                  <View style={{ flex: 1, minWidth: 160, gap: 4 }}>
+                    <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 14 }} numberOfLines={1}>
+                      {displayName(row)}
+                    </Text>
+                    <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }} numberOfLines={1}>
+                      {row.email}
+                    </Text>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
+                      <Tag label={roleLabel(row.role, t)} tone={roleTone(row.role)} />
+                      <Tag
+                        label={row.is_email_verified ? t("Verified") : t("Not verified")}
+                        tone={row.is_email_verified ? "green" : "amber"}
+                      />
+                      <Tag
+                        label={row.is_active ? t("Active") : t("Deactivated")}
+                        tone={row.is_active ? "green" : "red"}
+                      />
+                    </View>
+                  </View>
+
+                  {canCreateAndManage ? (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginLeft: "auto" }}>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() =>
+                          statusMutation.mutate({ userId: row.user_id, isActive: !row.is_active })
+                        }
+                        style={{
+                          borderRadius: 8,
+                          backgroundColor: "#EFF6FF",
+                          borderWidth: 1,
+                          borderColor: "#BFDBFE",
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                        }}
+                      >
+                        <Text style={{ color: "#1D4ED8", fontFamily: SEMIBOLD, fontSize: 12 }}>
+                          {row.is_active ? t("Deactivate") : t("Reactivate")}
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        onPress={() => deleteMutation.mutate(row.user_id)}
+                        style={{
+                          borderRadius: 8,
+                          backgroundColor: "#FEF2F2",
+                          borderWidth: 1,
+                          borderColor: "#FECACA",
+                          paddingHorizontal: 12,
+                          paddingVertical: 8,
+                        }}
+                      >
+                        <Text style={{ color: "#B91C1C", fontFamily: SEMIBOLD, fontSize: 12 }}>
+                          {t("Delete")}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
+              ))}
             </View>
           ) : null}
         </View>
-      ))}
+      ) : null}
 
       {listQuery.hasNextPage ? (
         <Pressable
@@ -446,9 +581,11 @@ export function InternalUsersPanel({
             ) : null}
 
             {stepError ? (
-              <Text style={{ color: "#B91C1C", fontFamily: REGULAR, fontSize: 12, marginTop: 4 }}>
-                {getApiErrorMessage(stepError) ?? t("Could not create account.")}
-              </Text>
+              <StatusBanner
+                message={formatApiUserMessage(stepError, t, { fallback: t("Could not create account.") })}
+                style={{ marginTop: 4 }}
+                variant="error"
+              />
             ) : null}
           </View>
         </FormModal>

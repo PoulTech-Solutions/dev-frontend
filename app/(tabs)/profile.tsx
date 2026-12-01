@@ -15,19 +15,33 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PlanPicker } from "../../components/subscription/PlanPicker";
+import { RazorpayCheckoutModal } from "../../components/subscription/RazorpayCheckoutModal";
 import { Button } from "../../components/ui/Button";
+import { FormModal } from "../../components/ui/FormModal";
 import { MainCard } from "../../components/ui/MainCard";
 import { ModuleHeader } from "../../components/ui/ModuleHeader";
 import { pageToneColor, SectionTitle, type CardTone } from "../../components/ui/SectionTitle";
+import { StatusBanner } from "../../components/ui/StatusBanner";
 import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { getAuthErrorMessage, isMockAuthEnabled } from "../../hooks/useAuth";
-import { getApiErrorMessage } from "../../utils/apiErrors";
+import {
+  useBillingPlans,
+  useMySubscription,
+  useRecordPlansViewed,
+} from "../../hooks/usePlatformBilling";
+import { formatApiUserMessage } from "../../utils/apiErrors";
 import { BACKEND_PASSWORD_HINT, BACKEND_PASSWORD_REGEX } from "../../utils/authValidation";
 import { isInternalAccount } from "../../utils/permissions";
+import { planFeatureLabel, planFeatureLines } from "../../utils/planFeatures";
 import { MarketLocationPrompt } from "../../components/market/MarketLocationPrompt";
 import { AccountSecurityPanel } from "../../components/profile/AccountSecurityPanel";
 import { pickImage } from "../../services/pickImage";
+import {
+  formatPaiseInr,
+  planPeriodLabel,
+  type BillingPlan,
+} from "../../services/platformBillingService";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useSubscriptionStore } from "../../store/useSubscriptionStore";
 import { useThemeStore, type AppAppearance } from "../../store/useThemeStore";
@@ -272,8 +286,12 @@ export default function ProfileScreen() {
   const renewsAt = useSubscriptionStore((state) => state.renewsAt);
   const hydratePlan = useSubscriptionStore((state) => state.hydrate);
   const choosePlan = useSubscriptionStore((state) => state.choosePlan);
+  const livePlans = useBillingPlans(!isMockAuthEnabled);
+  const liveSubscription = useMySubscription(!isMockAuthEnabled);
+  const recordPlansViewed = useRecordPlansViewed();
   const appearance = useThemeStore((state) => state.appearance);
   const setAppearance = useThemeStore((state) => state.setAppearance);
+  const accessToken = useAuthStore((state) => state.accessToken);
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
   const [phone, setPhone] = useState(user?.phone ?? "");
@@ -289,22 +307,74 @@ export default function ProfileScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [editingProfile, setEditingProfile] = useState(false);
   const [showPlanPicker, setShowPlanPicker] = useState(false);
+  const [checkoutCoupon, setCheckoutCoupon] = useState("");
+  const [checkoutPlan, setCheckoutPlan] = useState<BillingPlan | null>(null);
+  const [planMessage, setPlanMessage] = useState("");
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
   const [passwordOk, setPasswordOk] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const passwordsMatch =
+    confirmPassword.length > 0 && newPassword.length > 0 && newPassword === confirmPassword;
+  const passwordsMismatch =
+    confirmPassword.length > 0 && newPassword.length > 0 && newPassword !== confirmPassword;
   const profileLocked = isInternalAccount(user?.backendRole);
   const contentWidth = Math.min(Math.max(0, width - 36), 920);
-  const plan = planById(planId);
-  const renewLabel = renewsAt
-    ? new Date(renewsAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
-    : t("Not started");
+  const localPlan = planById(planId);
+  /** Only the real subscription — never fall back to plans[0] (that looked like a free “Basic”). */
+  const activeLivePlan =
+    livePlans.data?.find((item) => item.id === liveSubscription.data?.plan_id) ?? null;
+  const useLiveBilling = !isMockAuthEnabled && Boolean(livePlans.data?.length);
+  const hasLiveSubscription = Boolean(liveSubscription.data?.plan_id && activeLivePlan);
+  const planName = useLiveBilling
+    ? hasLiveSubscription
+      ? activeLivePlan!.name
+      : t("No plan")
+    : localPlan.name;
+  const planSummary = useLiveBilling
+    ? hasLiveSubscription
+      ? activeLivePlan!.description || t("Farm Mitra subscription")
+      : t("Choose a plan to unlock Farm Mitra.")
+    : localPlan.summary;
+  const planPriceLabel = useLiveBilling
+    ? hasLiveSubscription
+      ? `${formatPaiseInr(activeLivePlan!.price_paise)} ${t(planPeriodLabel(String(activeLivePlan!.interval)))}`
+      : t("No active subscription")
+    : `₹${n(localPlan.price)} ${t(localPlan.period)}`;
+  const planColor = useLiveBilling ? (hasLiveSubscription ? "#15803D" : "#64748B") : localPlan.color;
+  const planBackground = useLiveBilling ? (hasLiveSubscription ? "#DCFCE7" : "#F1F5F9") : localPlan.background;
+  const planFeatures = useLiveBilling
+    ? hasLiveSubscription
+      ? planFeatureLines(activeLivePlan!.features, 4)
+      : []
+    : localPlan.features;
+  const renewLabel = useLiveBilling
+    ? liveSubscription.data?.current_period_end
+      ? new Date(liveSubscription.data.current_period_end).toLocaleDateString(undefined, {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        })
+      : liveSubscription.data
+        ? t(liveSubscription.data.status)
+        : t("Not started")
+    : renewsAt
+      ? new Date(renewsAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+      : t("Not started");
 
   useEffect(() => {
     if (user?.id) void hydratePlan(user.id);
   }, [hydratePlan, user?.id]);
+
+  useEffect(() => {
+    if (showPlanPicker && !isMockAuthEnabled) {
+      void recordPlansViewed.mutateAsync().catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- fire once when picker opens
+  }, [showPlanPicker]);
 
   useEffect(() => {
     setName(user?.name ?? "");
@@ -317,6 +387,15 @@ export default function ProfileScreen() {
     setTehsil(user?.tehsil ?? "");
     setPincode(user?.pincode ?? "");
   }, [user]);
+
+  const closePasswordModal = () => {
+    setPasswordOpen(false);
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordMessage("");
+    setPasswordOk(false);
+  };
 
   const savePassword = async () => {
     setPasswordMessage("");
@@ -342,8 +421,13 @@ export default function ProfileScreen() {
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
+      setTimeout(() => closePasswordModal(), 600);
     } catch (error) {
-      setPasswordMessage(getApiErrorMessage(error) ?? getAuthErrorMessage(error) ?? "Could not change password.");
+      setPasswordMessage(
+        formatApiUserMessage(error, t, {
+          fallback: getAuthErrorMessage(error) || t("Could not change password."),
+        }),
+      );
     } finally {
       setIsChangingPassword(false);
     }
@@ -408,7 +492,7 @@ export default function ProfileScreen() {
       setEditingProfile(false);
     } catch (error) {
       console.error("Could not save profile changes.", error);
-      setMessage(getAuthErrorMessage(error));
+      setMessage(formatApiUserMessage(error, t, { fallback: getAuthErrorMessage(error) }));
     } finally {
       setIsSaving(false);
     }
@@ -602,7 +686,12 @@ export default function ProfileScreen() {
               ) : null}
             </View>
             {photoNote ? (
-              <Text style={{ marginBottom: 8, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(photoNote)}</Text>
+              <StatusBanner
+                message={t(photoNote)}
+                onDismiss={() => setPhotoNote("")}
+                style={{ marginBottom: 8 }}
+                variant="error"
+              />
             ) : null}
 
             {profileLocked ? (
@@ -630,7 +719,12 @@ export default function ProfileScreen() {
             )}
 
             {message ? (
-              <Text style={{ marginTop: 8, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(message)}</Text>
+              <StatusBanner
+                message={t(message)}
+                onDismiss={() => setMessage("")}
+                style={{ marginTop: 8 }}
+                variant="error"
+              />
             ) : null}
             {editingProfile && !profileLocked ? (
               <View style={{ marginTop: 12, alignSelf: "flex-start", minWidth: 180 }}>
@@ -646,98 +740,89 @@ export default function ProfileScreen() {
             </SettingsCard>
           ) : null}
 
-          <SettingsCard tone="navy">
-            <SectionTitle size="sm" title="Password" tone="navy" />
-            <Text style={{ marginBottom: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-              {t("Change your password. Other devices will be signed out.")}
-            </Text>
-            <View style={{ gap: 8 }}>
-              <Field label={t("Current password")} onChangeText={setCurrentPassword} secureTextEntry value={currentPassword} />
-              <Field label={t("New password")} onChangeText={setNewPassword} secureTextEntry value={newPassword} />
-              <Field label={t("Confirm new password")} onChangeText={setConfirmPassword} secureTextEntry value={confirmPassword} />
-            </View>
-            {passwordMessage ? (
-              <Text
-                style={{
-                  marginTop: 8,
-                  color: passwordOk ? "#15803D" : "#B91C1C",
-                  fontFamily: "Poppins_400Regular",
-                  fontSize: 12,
-                }}
-              >
-                {t(passwordMessage)}
-              </Text>
-            ) : null}
-            <View style={{ marginTop: 12, alignSelf: "flex-start", minWidth: 180 }}>
-              <Button
-                accessibilityLabel="Change password"
-                label={t("Change password")}
-                loading={isChangingPassword}
-                onPress={() => void savePassword()}
-              />
-            </View>
-          </SettingsCard>
-
-          {!isMockAuthEnabled && user && !user.id.startsWith("mock-") ? (
-            <SettingsCard tone="navy">
-              <SectionTitle size="sm" title="Account security" tone="navy" />
-              <AccountSecurityPanel />
-            </SettingsCard>
-          ) : null}
-
           <View
             style={{
               flexDirection: contentWidth >= 700 ? "row" : "column",
-              alignItems: "stretch",
+              alignItems: "flex-start",
               gap: 14,
               marginBottom: 14,
             }}
           >
-            <SettingsCard tone="blue" style={{ flex: 1, marginBottom: 0, minWidth: contentWidth >= 700 ? 0 : "100%" }}>
-              <SectionTitle size="sm" title="Language" tone="blue" />
-              <SimpleDropdown
-                hint={t("Changes labels across the app. Numbers follow your selected language.")}
-                label={t("App language")}
-                onChange={(next) => {
-                  void (async () => {
-                    try {
-                      await setLanguage(next);
-                      if (!isMockAuthEnabled && user && !user.id.startsWith("mock-")) {
-                        const { patchMyProfile } = await import("../../services/authService");
-                        await patchMyProfile({ preferred_language: next });
-                      }
-                    } catch (error) {
-                      console.error("Could not save the selected language.", error);
-                      Alert.alert(t("Unable to change language"), t("Please try again."));
-                    }
-                  })();
-                }}
-                options={(
-                  [
-                    ["en", LANGUAGE_NAMES.en],
-                    ["hi", LANGUAGE_NAMES.hi],
-                    ["mr", LANGUAGE_NAMES.mr],
-                  ] as const
-                ).map(([value, label]) => ({ value, label }))}
-                value={language}
-              />
-            </SettingsCard>
+            <View style={{ flex: 1, minWidth: contentWidth >= 700 ? 0 : "100%", gap: 14, width: "100%" }}>
+              <SettingsCard tone="navy" style={{ marginBottom: 0 }}>
+                <SectionTitle size="sm" title="Password" tone="navy" />
+                <Text style={{ marginBottom: 10, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                  {t("Change your password. Other devices will be signed out.")}
+                </Text>
+                <View style={{ alignSelf: "flex-start", minWidth: 160 }}>
+                  <Button
+                    accessibilityLabel={t("Change password")}
+                    label={t("Change password")}
+                    onPress={() => {
+                      setPasswordMessage("");
+                      setPasswordOk(false);
+                      setPasswordOpen(true);
+                    }}
+                  />
+                </View>
+              </SettingsCard>
 
-            <SettingsCard tone="navy" style={{ flex: 1, marginBottom: 0, minWidth: contentWidth >= 700 ? 0 : "100%" }}>
-              <SectionTitle size="sm" title="Appearance" tone="navy" />
-              <SimpleDropdown
-                hint={t("Bright or dark look for the whole app. Changes apply immediately across all screens.")}
-                label={t("Theme")}
-                onChange={(next) => {
-                  void setAppearance(next as AppAppearance);
-                }}
-                options={[
-                  { value: "light", label: t("Light") },
-                  { value: "dark", label: t("Dark") },
-                ]}
-                value={appearance}
-              />
-            </SettingsCard>
+              <SettingsCard tone="blue" style={{ marginBottom: 0 }}>
+                <SectionTitle size="sm" title="Language" tone="blue" />
+                <SimpleDropdown
+                  hint={t("Changes labels across the app. Numbers follow your selected language.")}
+                  label={t("App language")}
+                  onChange={(next) => {
+                    void (async () => {
+                      try {
+                        await setLanguage(next);
+                        if (!isMockAuthEnabled && user && !user.id.startsWith("mock-")) {
+                          const { patchMyProfile } = await import("../../services/authService");
+                          await patchMyProfile({ preferred_language: next });
+                        }
+                      } catch (error) {
+                        console.error("Could not save the selected language.", error);
+                        Alert.alert(t("Unable to change language"), t("Please try again."));
+                      }
+                    })();
+                  }}
+                  options={(
+                    [
+                      ["en", LANGUAGE_NAMES.en],
+                      ["hi", LANGUAGE_NAMES.hi],
+                      ["mr", LANGUAGE_NAMES.mr],
+                    ] as const
+                  ).map(([value, label]) => ({ value, label }))}
+                  value={language}
+                />
+              </SettingsCard>
+
+              <SettingsCard tone="navy" style={{ marginBottom: 0 }}>
+                <SectionTitle size="sm" title="Appearance" tone="navy" />
+                <SimpleDropdown
+                  hint={t("Bright or dark look for the whole app. Changes apply immediately across all screens.")}
+                  label={t("Theme")}
+                  onChange={(next) => {
+                    void setAppearance(next as AppAppearance);
+                  }}
+                  options={[
+                    { value: "light", label: t("Light") },
+                    { value: "dark", label: t("Dark") },
+                  ]}
+                  value={appearance}
+                />
+              </SettingsCard>
+            </View>
+
+            {!isMockAuthEnabled && user && !user.id.startsWith("mock-") ? (
+              <SettingsCard
+                tone="navy"
+                style={{ flex: 1, marginBottom: 0, minWidth: contentWidth >= 700 ? 0 : "100%", width: "100%" }}
+              >
+                <SectionTitle size="sm" title="Account security" tone="navy" />
+                <AccountSecurityPanel />
+              </SettingsCard>
+            ) : null}
           </View>
 
           <SettingsCard tone="amber">
@@ -750,18 +835,21 @@ export default function ProfileScreen() {
                   <Pressable
                     accessibilityLabel={t("Update")}
                     className="cursor-pointer hover:bg-green-50"
-                    onPress={() => setShowPlanPicker(true)}
+                    onPress={() => {
+                      setPlanMessage("");
+                      setShowPlanPicker(true);
+                    }}
                     style={{
                       minHeight: 36,
                       justifyContent: "center",
                       borderRadius: 10,
                       borderWidth: 1,
-                      borderColor: plan.color,
-                      backgroundColor: plan.background,
+                      borderColor: planColor,
+                      backgroundColor: planBackground,
                       paddingHorizontal: 12,
                     }}
                   >
-                    <Text style={{ color: plan.color, fontFamily: "Poppins_700Bold", fontSize: 12, textTransform: "uppercase" }}>
+                    <Text style={{ color: planColor, fontFamily: "Poppins_700Bold", fontSize: 12, textTransform: "uppercase" }}>
                       {t("Update")}
                     </Text>
                   </Pressable>
@@ -781,21 +869,33 @@ export default function ProfileScreen() {
               <View>
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 16 }}>{t(plan.name)}</Text>
-                    <Text style={{ marginTop: 3, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>{t(plan.summary)}</Text>
+                    <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 16 }}>{t(planName)}</Text>
+                    <Text style={{ marginTop: 3, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
+                      {t(planSummary)}
+                    </Text>
                   </View>
-                  <View style={{ borderRadius: 10, backgroundColor: plan.background, paddingHorizontal: 10, paddingVertical: 5 }}>
-                    <Text style={{ color: plan.color, fontFamily: "Poppins_700Bold", fontSize: 12 }}>{t(plan.name)}</Text>
+                  <View style={{ borderRadius: 10, backgroundColor: planBackground, paddingHorizontal: 10, paddingVertical: 5 }}>
+                    <Text style={{ color: planColor, fontFamily: "Poppins_700Bold", fontSize: 12 }}>{t(planName)}</Text>
                   </View>
                 </View>
                 <Text style={{ marginTop: 10, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                  ₹{n(plan.price)} {t(plan.period)} · {t("Renews on")} {renewLabel}
+                  {planPriceLabel} · {t("Renews on")} {renewLabel}
                 </Text>
                 <View style={{ marginTop: 10, gap: 5 }}>
-                  {plan.features.slice(0, 4).map((feature) => (
+                  {planFeatures.map((feature) => (
                     <View key={feature} style={{ flexDirection: "row", alignItems: "center" }}>
-                      <Ionicons color={plan.color} name="checkmark-circle" size={15} />
-                      <Text style={{ marginLeft: 7, color: colors.ink, fontFamily: "Poppins_500Medium", fontSize: 12 }}>{t(feature)}</Text>
+                      <Ionicons color={planColor} name="checkmark-circle" size={15} />
+                      <Text
+                        style={{
+                          marginLeft: 7,
+                          color: colors.ink,
+                          fontFamily: "Poppins_500Medium",
+                          fontSize: 12,
+                          textTransform: "capitalize",
+                        }}
+                      >
+                        {t(planFeatureLabel(feature))}
+                      </Text>
                     </View>
                   ))}
                 </View>
@@ -805,13 +905,62 @@ export default function ProfileScreen() {
                 <Text style={{ marginBottom: 10, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
                   {t("Choose the plan that fits your farm.")}
                 </Text>
+                {!isMockAuthEnabled ? (
+                  <TextInput
+                    autoCapitalize="characters"
+                    onChangeText={setCheckoutCoupon}
+                    placeholder={t("Coupon code (optional)")}
+                    placeholderTextColor="#94A3B8"
+                    style={{
+                      marginBottom: 10,
+                      minHeight: 44,
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      borderRadius: 12,
+                      paddingHorizontal: 12,
+                      color: colors.ink,
+                      fontFamily: "Poppins_500Medium",
+                      backgroundColor: colors.cardSoft,
+                    }}
+                    value={checkoutCoupon}
+                  />
+                ) : null}
+                {!isMockAuthEnabled && !livePlans.data?.length && !livePlans.isLoading ? (
+                  <Text style={{ marginBottom: 10, color: "#B45309", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+                    {t("No plans from the server yet. An admin must create a plan first.")}
+                  </Text>
+                ) : null}
                 <PlanPicker
+                  loading={livePlans.isLoading && !isMockAuthEnabled}
+                  plans={!isMockAuthEnabled ? livePlans.data : undefined}
+                  purchasingId={checkoutPlan?.id ?? null}
+                  selected={useLiveBilling ? liveSubscription.data?.plan_id ?? undefined : planId}
                   onSelect={(next) => {
                     if (!user?.id) return;
-                    void choosePlan(user.id, next).then(() => setShowPlanPicker(false));
+                    setPlanMessage("");
+                    if (isMockAuthEnabled) {
+                      void choosePlan(user.id, next as "basic" | "advance").then(() =>
+                        setShowPlanPicker(false),
+                      );
+                      return;
+                    }
+                    const plan = livePlans.data?.find((item) => item.id === next) ?? null;
+                    if (!plan) {
+                      setPlanMessage(t("No plans from the server yet. An admin must create a plan first."));
+                      return;
+                    }
+                    // Open in-app Razorpay-style sheet (not browser confirm).
+                    setCheckoutPlan(plan);
                   }}
-                  selected={planId}
                 />
+                {planMessage ? (
+                  <StatusBanner
+                    message={planMessage}
+                    onDismiss={() => setPlanMessage("")}
+                    style={{ marginTop: 10 }}
+                    variant={planMessage === t("Payment successful") ? "success" : "error"}
+                  />
+                ) : null}
               </View>
             )}
           </SettingsCard>
@@ -861,6 +1010,93 @@ export default function ProfileScreen() {
           </SettingsCard>
         </View>
       </ScrollView>
+
+      <RazorpayCheckoutModal
+        couponCode={checkoutCoupon}
+        plan={checkoutPlan}
+        visible={Boolean(checkoutPlan)}
+        onClose={() => setCheckoutPlan(null)}
+        onSuccess={() => {
+          void (async () => {
+            setPlanMessage(t("Payment successful"));
+            setCheckoutCoupon("");
+            setShowPlanPicker(false);
+            if (checkoutPlan && user?.id) {
+              void choosePlan(
+                user.id,
+                /advance/i.test(checkoutPlan.code) ? "advance" : "basic",
+              );
+            }
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["billing"] }),
+              queryClient.invalidateQueries({ queryKey: ["auth", "me"] }),
+            ]);
+            if (accessToken) {
+              try {
+                const { fetchProfile } = await import("../../services/authService");
+                const profile = await fetchProfile(accessToken);
+                await setUser(profile);
+              } catch {
+                // Purchase succeeded; profile refresh can retry later.
+              }
+            }
+          })();
+        }}
+      />
+
+      <FormModal
+        onClose={closePasswordModal}
+        title={t("Change password")}
+        visible={passwordOpen}
+      >
+        <View style={{ gap: 10 }}>
+          <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12, lineHeight: 18 }}>
+            {t("Change your password. Other devices will be signed out.")}
+          </Text>
+          <Field
+            label={t("Current password")}
+            onChangeText={setCurrentPassword}
+            secureTextEntry={false}
+            value={currentPassword}
+          />
+          <Field
+            label={t("New password")}
+            onChangeText={setNewPassword}
+            secureTextEntry={false}
+            value={newPassword}
+          />
+          <Field
+            label={t("Confirm new password")}
+            onChangeText={setConfirmPassword}
+            secureTextEntry={false}
+            value={confirmPassword}
+          />
+          {passwordsMatch ? (
+            <Text style={{ color: "#15803D", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+              {t("Passwords match.")}
+            </Text>
+          ) : null}
+          {passwordsMismatch ? (
+            <Text style={{ color: "#B91C1C", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+              {t("New password and confirm password do not match.")}
+            </Text>
+          ) : null}
+          {passwordMessage ? (
+            <StatusBanner
+              message={t(passwordMessage)}
+              onDismiss={() => setPasswordMessage("")}
+              variant={passwordOk ? "success" : "error"}
+            />
+          ) : null}
+          <Button
+            accessibilityLabel={t("Save password")}
+            disabled={passwordsMismatch}
+            label={t("Save password")}
+            loading={isChangingPassword}
+            onPress={() => void savePassword()}
+          />
+        </View>
+      </FormModal>
     </SafeAreaView>
   );
 }

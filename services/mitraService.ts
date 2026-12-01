@@ -180,6 +180,164 @@ export interface HatcheryBatch {
   updated_at: string;
 }
 
+export interface FarmTypeOption {
+  value: FarmUnitType;
+  supports_daily_records: boolean;
+}
+
+export interface FarmTypeListResponse {
+  items: FarmTypeOption[];
+  max_units_per_owner: number;
+}
+
+export interface TrashedFarmUnit extends FarmUnit {
+  deleted_at: string;
+  restore_until: string;
+}
+
+export interface FarmUnitTrashListResponse {
+  items: TrashedFarmUnit[];
+  restore_days: number;
+}
+
+export interface MitraDashboardFarmCard {
+  unit_id: string;
+  unit_name: string;
+  farm_type: string;
+  state?: string | null;
+  district?: string | null;
+  income_inr: number | string;
+  expenses_inr: number | string;
+  profit_inr: number | string;
+  to_receive_inr: number | string;
+  to_pay_inr: number | string;
+  units_sold: number | string;
+  sale_count: number;
+  expense_count: number;
+}
+
+export interface MitraDashboardRecentSale {
+  id: string;
+  unit_id: string;
+  unit_name: string;
+  farm_type: string;
+  invoice_no: string;
+  sale_date: string;
+  buyer: string;
+  item: string;
+  quantity: number | string;
+  qty_unit: string;
+  amount_inr: number | string;
+  received_inr: number | string;
+  balance_inr: number | string;
+}
+
+export interface MitraDashboardTotals {
+  farm_count: number;
+  sale_count: number;
+  expense_count: number;
+  income_inr: number | string;
+  expenses_inr: number | string;
+  profit_inr: number | string;
+  to_receive_inr: number | string;
+  to_pay_inr: number | string;
+  units_sold: number | string;
+}
+
+export interface MitraDashboardResponse {
+  from_date: string | null;
+  to_date: string | null;
+  totals: MitraDashboardTotals;
+  farms: MitraDashboardFarmCard[];
+  recent_sales: MitraDashboardRecentSale[];
+}
+
+export interface UnitBillingSettings {
+  unit_id: string;
+  is_gst_registered: boolean;
+  seller_gstin?: string | null;
+  seller_legal_name?: string | null;
+  seller_state_code?: string | null;
+  default_place_of_supply_state?: string | null;
+  invoice_series_prefix?: string | null;
+  late_payment_interest_pct_annual: number | string;
+  default_gst_rate_pct?: number | string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type UnitBillingSettingsUpsert = {
+  is_gst_registered?: boolean;
+  seller_gstin?: string | null;
+  seller_legal_name?: string | null;
+  seller_state_code?: string | null;
+  default_place_of_supply_state?: string | null;
+  invoice_series_prefix?: string | null;
+  late_payment_interest_pct_annual?: number;
+  default_gst_rate_pct?: number | null;
+};
+
+export interface GstRateSlab {
+  id: string;
+  owner_user_id: string;
+  hsn_sac: string;
+  label: string;
+  gst_rate_pct: number | string;
+  effective_from?: string | null;
+  is_active: boolean;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type BillingSaleUpdateRequest = Partial<BillingSaleCreateRequest>;
+
+export type ExpenseUpdateRequest = Partial<{
+  expense_date: string;
+  supplier: string;
+  category: string;
+  description: string;
+  amount_inr: number;
+  bill_no: string | null;
+  flock_batch_ref: string | null;
+  paid_inr: number | null;
+  balance_inr: number | null;
+  remarks: string | null;
+}>;
+
+export const FARM_TYPE_LABELS: Record<FarmUnitType, string> = {
+  layer: "Layer",
+  broiler: "Broiler",
+  pullet: "Pullet",
+  breeder: "Breeder",
+  hatchery: "Hatchery",
+  kadaknath: "Kadaknath",
+  duck_layer: "Duck layer",
+  duck_meat: "Duck meat",
+  quail: "Quail",
+  turkey: "Turkey",
+  desi: "Desi",
+};
+
+export function moneyNumber(value: number | string | null | undefined) {
+  const amount = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+export async function listFarmTypes(): Promise<FarmTypeListResponse> {
+  const { data } = await api.get<FarmTypeListResponse>("/mitra/farm-types");
+  return data;
+}
+
+export async function fetchMitraDashboard(params?: {
+  from_date?: string;
+  to_date?: string;
+  recent_limit?: number;
+}): Promise<MitraDashboardResponse> {
+  const { data } = await api.get<MitraDashboardResponse>("/mitra/dashboard", { params });
+  return data;
+}
+
 export async function listFarmUnits(): Promise<FarmUnitListResponse> {
   const { data } = await api.get<FarmUnitListResponse>("/mitra/units");
   return data;
@@ -202,6 +360,20 @@ export async function updateFarmUnit(unitId: string, body: FarmUnitUpdateRequest
 
 export async function deleteFarmUnit(unitId: string): Promise<void> {
   await api.delete(`/mitra/units/${unitId}`);
+}
+
+export async function listTrashedFarmUnits(): Promise<FarmUnitTrashListResponse> {
+  const { data } = await api.get<FarmUnitTrashListResponse>("/mitra/units/trash");
+  return data;
+}
+
+export async function restoreFarmUnit(unitId: string): Promise<FarmUnit> {
+  const { data } = await api.post<FarmUnit>(`/mitra/units/${unitId}/restore`);
+  return data;
+}
+
+export async function purgeFarmUnit(unitId: string): Promise<void> {
+  await api.delete(`/mitra/units/${unitId}/purge`);
 }
 
 export async function listDailyRecords(
@@ -268,6 +440,74 @@ export async function createHatcheryBatch(
   return data;
 }
 
+export async function updateHatcheryBatch(
+  unitId: string,
+  batchId: string,
+  body: { batch_code?: string; data: Record<string, unknown> },
+): Promise<HatcheryBatch> {
+  const { data } = await api.patch<HatcheryBatch>(
+    `/mitra/units/${unitId}/hatchery-batches/${batchId}`,
+    body,
+  );
+  return data;
+}
+
+export async function deleteHatcheryBatch(unitId: string, batchId: string): Promise<void> {
+  await api.delete(`/mitra/units/${unitId}/hatchery-batches/${batchId}`);
+}
+
+export async function getBillingSettings(unitId: string): Promise<UnitBillingSettings> {
+  const { data } = await api.get<UnitBillingSettings>(`/mitra/units/${unitId}/billing-settings`);
+  return data;
+}
+
+export async function upsertBillingSettings(
+  unitId: string,
+  body: UnitBillingSettingsUpsert,
+): Promise<UnitBillingSettings> {
+  const { data } = await api.put<UnitBillingSettings>(`/mitra/units/${unitId}/billing-settings`, body);
+  return data;
+}
+
+export async function listGstRateSlabs(params?: {
+  limit?: number;
+  offset?: number;
+  active_only?: boolean;
+}): Promise<{ items: GstRateSlab[]; total: number; limit: number; offset: number }> {
+  const { data } = await api.get("/mitra/gst-rate-slabs", { params });
+  return data;
+}
+
+export async function createGstRateSlab(body: {
+  hsn_sac: string;
+  label: string;
+  gst_rate_pct: number;
+  effective_from?: string | null;
+  notes?: string | null;
+}): Promise<GstRateSlab> {
+  const { data } = await api.post<GstRateSlab>("/mitra/gst-rate-slabs", body);
+  return data;
+}
+
+export async function updateGstRateSlab(
+  slabId: string,
+  body: Partial<{
+    hsn_sac: string;
+    label: string;
+    gst_rate_pct: number;
+    effective_from: string | null;
+    is_active: boolean;
+    notes: string | null;
+  }>,
+): Promise<GstRateSlab> {
+  const { data } = await api.patch<GstRateSlab>(`/mitra/gst-rate-slabs/${slabId}`, body);
+  return data;
+}
+
+export async function deleteGstRateSlab(slabId: string): Promise<void> {
+  await api.delete(`/mitra/gst-rate-slabs/${slabId}`);
+}
+
 export async function listBillingSales(
   unitId: string,
   params?: { from_date?: string; to_date?: string; limit?: number; offset?: number },
@@ -281,6 +521,15 @@ export async function createBillingSale(
   body: BillingSaleCreateRequest,
 ): Promise<BillingSale> {
   const { data } = await api.post<BillingSale>(`/mitra/units/${unitId}/billing`, body);
+  return data;
+}
+
+export async function updateBillingSale(
+  unitId: string,
+  saleId: string,
+  body: BillingSaleUpdateRequest,
+): Promise<BillingSale> {
+  const { data } = await api.patch<BillingSale>(`/mitra/units/${unitId}/billing/${saleId}`, body);
   return data;
 }
 
@@ -313,6 +562,19 @@ export async function createExpense(
 ): Promise<ExpenseItem> {
   const { data } = await api.post<ExpenseItem>(`/mitra/units/${unitId}/expenses`, body);
   return data;
+}
+
+export async function updateExpense(
+  unitId: string,
+  expenseId: string,
+  body: ExpenseUpdateRequest,
+): Promise<ExpenseItem> {
+  const { data } = await api.patch<ExpenseItem>(`/mitra/units/${unitId}/expenses/${expenseId}`, body);
+  return data;
+}
+
+export async function deleteExpense(unitId: string, expenseId: string): Promise<void> {
+  await api.delete(`/mitra/units/${unitId}/expenses/${expenseId}`);
 }
 
 export async function fetchProfitSummary(

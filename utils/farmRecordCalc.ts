@@ -77,6 +77,7 @@ export function buildDailyRecord(input: {
   operationsVaccination?: string;
   medication?: string;
   remark?: string;
+  typeData?: Record<string, number | string>;
 }): ShedDailyRecord {
   const dayNumber = dayNumberFromHatch(input.hatchDate, input.date);
   const phase = resolvePhase(dayNumber);
@@ -105,6 +106,7 @@ export function buildDailyRecord(input: {
     operationsVaccination: input.operationsVaccination?.trim() || undefined,
     medication: input.medication?.trim() || undefined,
     remark: input.remark?.trim() || undefined,
+    typeData: input.typeData && Object.keys(input.typeData).length ? { ...input.typeData } : undefined,
   };
 }
 

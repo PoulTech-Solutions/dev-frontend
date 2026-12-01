@@ -16,14 +16,17 @@ import {
   canManageMarketRates,
   canManageStaff,
   canReadAdminMitraDashboard,
+  canReadBillingSubscribers,
 } from "../../utils/permissions";
 import { InternalUsersPanel } from "./InternalUsersPanel";
+import { PlatformBillingAdminPanel } from "./PlatformBillingAdminPanel";
 import { PoultryRateAdminPanel } from "./PoultryRateAdminPanel";
 import { useAdminMitraDashboard } from "../../hooks/useAdminDashboard";
 import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
-import { getApiErrorMessage } from "../../utils/apiErrors";
+import { StatusBanner } from "../ui/StatusBanner";
+import { formatApiUserMessage } from "../../utils/apiErrors";
 import type { AdminDashboardFarmCard } from "../../services/adminService";
 
 const REGULAR = "Poppins_400Regular";
@@ -98,34 +101,6 @@ function MetricCard({
       <View>
         <Text style={{ color: colors.primary, fontFamily: BOLD, fontSize: 20 }}>{value}</Text>
         <Text style={{ marginTop: 1, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{t(label)}</Text>
-      </View>
-    </View>
-  );
-}
-
-function SectionTitle({
-  title,
-  subtitle,
-  trailing,
-}: {
-  title: string;
-  subtitle?: string;
-  trailing?: ReactNode;
-}) {
-  const { colors } = useAppTheme();
-  const { t } = useLanguage();
-  return (
-    <View style={{ marginBottom: 14 }}>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: colors.primary, fontFamily: BOLD, fontSize: 18 }}>{t(title)}</Text>
-          {subtitle ? (
-            <Text style={{ marginTop: 4, color: colors.muted, fontFamily: REGULAR, fontSize: 12, lineHeight: 18 }}>
-              {t(subtitle)}
-            </Text>
-          ) : null}
-        </View>
-        {trailing ?? null}
       </View>
     </View>
   );
@@ -264,46 +239,116 @@ function RateEditor({
   );
 }
 
-function FarmReportCard({ farm }: { farm: AdminDemoFarm }) {
+const FARM_TILE_BASIS = 152;
+
+function FarmTileShell({
+  selected,
+  onPress,
+  accessibilityLabel,
+  children,
+}: {
+  selected: boolean;
+  onPress: () => void;
+  accessibilityLabel: string;
+  children: ReactNode;
+}) {
+  const { colors } = useAppTheme();
+  return (
+    <Pressable
+      accessibilityLabel={accessibilityLabel}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      className="cursor-pointer"
+      onPress={onPress}
+      style={{
+        flexGrow: 1,
+        flexBasis: FARM_TILE_BASIS,
+        maxWidth: 220,
+        minHeight: 128,
+        justifyContent: "space-between",
+        borderWidth: 1.5,
+        borderColor: selected ? "#15803D" : colors.line,
+        borderRadius: 16,
+        backgroundColor: selected ? "#F0FDF4" : colors.card,
+        padding: 12,
+        gap: 10,
+      }}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function DemoFarmReportPanel({ farms }: { farms: AdminDemoFarm[] }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const [expanded, setExpanded] = useState(false);
-  const totalSales = farm.sales.reduce((sum, sale) => sum + sale.total, 0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = farms.find((farm) => farm.id === selectedId) ?? null;
+  const selectedSales = selected?.sales.reduce((sum, sale) => sum + sale.total, 0) ?? 0;
 
   return (
-    <View style={{ overflow: "hidden", borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card }}>
-      <Pressable
-        accessibilityLabel={`${t(expanded ? "Collapse" : "View")} ${t("sales report for")} ${farm.name}`}
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        className="cursor-pointer hover:bg-slate-50"
-        onPress={() => setExpanded((value) => !value)}
-        style={{ flexDirection: "row", alignItems: "center", padding: 14, backgroundColor: colors.card }}
-      >
-        <View style={{ width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#E0F2FE" }}>
-          <Ionicons color="#0369A1" name="business-outline" size={20} />
-        </View>
-        <View style={{ flex: 1, marginLeft: 11 }}>
-          <Text style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 12 }}>{farm.name}</Text>
-          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-            {farm.owner} · {farm.location}
+    <View style={{ gap: 12 }}>
+      <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+        {t("Choose a farm card to view its sales under the grid.")}
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+        {farms.map((farm) => {
+          const totalSales = farm.sales.reduce((sum, sale) => sum + sale.total, 0);
+          const selected = farm.id === selectedId;
+          return (
+            <FarmTileShell
+              key={farm.id}
+              selected={selected}
+              accessibilityLabel={`${t(selected ? "Collapse" : "View")} ${t("sales report for")} ${farm.name}`}
+              onPress={() => setSelectedId((current) => (current === farm.id ? null : farm.id))}
+            >
+              <View style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: "#E0F2FE" }}>
+                <Ionicons color="#0369A1" name="business-outline" size={18} />
+              </View>
+              <View style={{ gap: 2 }}>
+                <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 13 }}>
+                  {farm.name}
+                </Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10, lineHeight: 14 }}>
+                  {farm.owner} · {farm.location}
+                </Text>
+              </View>
+              <View>
+                <Text style={{ color: colors.accent, fontFamily: BOLD, fontSize: 16 }}>{formatCurrency(totalSales)}</Text>
+                <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{t("sample sales")}</Text>
+              </View>
+            </FarmTileShell>
+          );
+        })}
+      </View>
+
+      {selected ? (
+        <View
+          style={{
+            borderWidth: 1,
+            borderColor: colors.line,
+            borderRadius: 14,
+            backgroundColor: colors.card,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+          }}
+        >
+          <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 13, marginBottom: 8 }}>
+            {selected.name}
+            <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+              {` · ${formatCurrency(selectedSales)}`}
+            </Text>
           </Text>
-        </View>
-        <View style={{ alignItems: "flex-end", marginRight: 8 }}>
-          <Text style={{ color: colors.accent, fontFamily: BOLD, fontSize: 13 }}>{formatCurrency(totalSales)}</Text>
-          <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 9 }}>{t("sample sales")}</Text>
-        </View>
-        <Ionicons color={colors.muted} name={expanded ? "chevron-up" : "chevron-down"} size={17} />
-      </Pressable>
-      {expanded ? (
-        <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 14, paddingVertical: 10 }}>
           <View style={{ flexDirection: "row", paddingBottom: 8 }}>
             <Text style={{ flex: 1.1, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9 }}>{t("PRODUCT")}</Text>
             <Text style={{ flex: 1, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9 }}>{t("SOLD")}</Text>
             <Text style={{ flex: 1, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9, textAlign: "right" }}>{t("TOTAL")}</Text>
           </View>
-          {farm.sales.map((sale) => (
-            <View key={sale.category} style={{ flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 9 }}>
+          {selected.sales.map((sale) => (
+            <View
+              key={sale.category}
+              style={{ flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 9 }}
+            >
               <Text style={{ flex: 1.1, color: colors.ink, fontFamily: MEDIUM, fontSize: 10 }}>{t(sale.category)}</Text>
               <Text style={{ flex: 1, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
                 {sale.quantity} {sale.unit}
@@ -322,51 +367,77 @@ function FarmReportCard({ farm }: { farm: AdminDemoFarm }) {
   );
 }
 
-function LiveFarmReportCard({ farm }: { farm: AdminDashboardFarmCard }) {
+function LiveFarmReportPanel({ farms }: { farms: AdminDashboardFarmCard[] }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const [expanded, setExpanded] = useState(false);
-  const location = [farm.district, farm.state].filter(Boolean).join(", ") || t("Farm");
-  const income = moneyValue(farm.income_inr);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = farms.find((farm) => farm.unit_id === selectedId) ?? null;
 
   return (
-    <View style={{ overflow: "hidden", borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card }}>
-      <Pressable
-        accessibilityLabel={`${t(expanded ? "Collapse" : "View")} ${t("sales report for")} ${farm.unit_name}`}
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        className="cursor-pointer hover:bg-slate-50"
-        onPress={() => setExpanded((value) => !value)}
-        style={{ flexDirection: "row", alignItems: "center", padding: 14, backgroundColor: colors.card }}
-      >
-        <View style={{ width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#E0F2FE" }}>
-          <Ionicons color="#0369A1" name="business-outline" size={20} />
-        </View>
-        <View style={{ flex: 1, minWidth: 0, marginLeft: 11 }}>
-          <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 12 }}>
-            {farm.unit_name}
+    <View style={{ gap: 12 }}>
+      <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+        {t("Choose a farm card to view its sales under the grid.")}
+      </Text>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+        {farms.map((farm) => {
+          const location = [farm.district, farm.state].filter(Boolean).join(", ") || t("Farm");
+          const income = moneyValue(farm.income_inr);
+          const selectedTile = farm.unit_id === selectedId;
+          return (
+            <FarmTileShell
+              key={farm.unit_id}
+              selected={selectedTile}
+              accessibilityLabel={`${t(selectedTile ? "Collapse" : "View")} ${t("sales report for")} ${farm.unit_name}`}
+              onPress={() => setSelectedId((current) => (current === farm.unit_id ? null : farm.unit_id))}
+            >
+              <View style={{ width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: "#E0F2FE" }}>
+                <Ionicons color="#0369A1" name="business-outline" size={18} />
+              </View>
+              <View style={{ gap: 2 }}>
+                <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 13 }}>
+                  {farm.unit_name}
+                </Text>
+                <Text numberOfLines={2} style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10, lineHeight: 14 }}>
+                  {farm.owner_email} · {location}
+                </Text>
+                <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
+                  {t(farm.farm_type)} · {farm.sale_count} {t("sales")}
+                </Text>
+              </View>
+              <View>
+                <Text style={{ color: colors.accent, fontFamily: BOLD, fontSize: 16 }}>{formatCurrency(income)}</Text>
+                <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{t("Income")}</Text>
+              </View>
+            </FarmTileShell>
+          );
+        })}
+      </View>
+
+      {selected ? (
+        <View
+          style={{
+            borderWidth: 1,
+            borderColor: colors.line,
+            borderRadius: 14,
+            backgroundColor: colors.card,
+            paddingHorizontal: 14,
+            paddingVertical: 12,
+            gap: 8,
+          }}
+        >
+          <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 13 }}>
+            {selected.unit_name}
+            <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+              {` · ${formatCurrency(moneyValue(selected.income_inr))} ${t("Income")}`}
+            </Text>
           </Text>
-          <Text numberOfLines={1} style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-            {farm.owner_email} · {location}
-          </Text>
-          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-            {t(farm.farm_type)} · {farm.sale_count} {t("sales")}
-          </Text>
-        </View>
-        <View style={{ alignItems: "flex-end", marginRight: 8 }}>
-          <Text style={{ color: colors.accent, fontFamily: BOLD, fontSize: 13 }}>{formatCurrency(income)}</Text>
-          <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 9 }}>{t("Income")}</Text>
-        </View>
-        <Ionicons color={colors.muted} name={expanded ? "chevron-up" : "chevron-down"} size={17} />
-      </Pressable>
-      {expanded ? (
-        <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingHorizontal: 14, paddingVertical: 10, gap: 8 }}>
+
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {(
               [
-                [t("Expenses"), formatCurrency(moneyValue(farm.expenses_inr))],
-                [t("Profit"), formatCurrency(moneyValue(farm.profit_inr))],
-                [t("To receive"), formatCurrency(moneyValue(farm.to_receive_inr))],
+                [t("Expenses"), formatCurrency(moneyValue(selected.expenses_inr))],
+                [t("Profit"), formatCurrency(moneyValue(selected.profit_inr))],
+                [t("To receive"), formatCurrency(moneyValue(selected.to_receive_inr))],
               ] as const
             ).map(([label, value]) => (
               <View
@@ -393,8 +464,8 @@ function LiveFarmReportCard({ farm }: { farm: AdminDashboardFarmCard }) {
             <Text style={{ flex: 1, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9 }}>{t("SOLD")}</Text>
             <Text style={{ flex: 1, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9, textAlign: "right" }}>{t("TOTAL")}</Text>
           </View>
-          {farm.sales.length ? (
-            farm.sales.map((sale) => (
+          {selected.sales.length ? (
+            selected.sales.map((sale) => (
               <View
                 key={sale.id}
                 style={{ flexDirection: "row", alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line, paddingVertical: 9 }}
@@ -441,6 +512,7 @@ export function AdminDashboard({
   const canManagePeople = canManageStaff(user?.backendRole);
   const canSeeDirectory = canListDirectory(user?.backendRole);
   const canSeeFarmReports = canReadAdminMitraDashboard(user?.backendRole);
+  const canSeeBilling = canReadBillingSubscribers(user?.backendRole, user?.permissions);
   const [addUserOpen, setAddUserOpen] = useState(false);
   const farmReportsQuery = useAdminMitraDashboard(!demoMode && canSeeFarmReports, { sales_limit: 50 });
   const contentWidth = Math.min(width - 36, 1180);
@@ -517,6 +589,16 @@ export function AdminDashboard({
             </CollapsibleSection>
           ) : null}
 
+          {canSeeBilling && !demoMode ? (
+            <CollapsibleSection
+              title="Platform subscriptions"
+              subtitle="Subscribers and plans for Farm Mitra checkout (Razorpay mock or live)."
+              defaultOpen={false}
+            >
+              <PlatformBillingAdminPanel />
+            </CollapsibleSection>
+          ) : null}
+
           <CollapsibleSection
             title="Market rates"
             subtitle={
@@ -540,21 +622,16 @@ export function AdminDashboard({
             )}
           </CollapsibleSection>
 
-          <View style={{ marginTop: 26 }}>
-            <SectionTitle
-              title="Poultry farm reports"
-              subtitle={
-                demoMode
-                  ? "Expand a farm to review sample sold quantities and amounts."
-                  : "Expand a farm to review owner sales across the platform."
-              }
-            />
+          <CollapsibleSection
+            title="Poultry farm reports"
+            subtitle={
+              demoMode
+                ? "Tap a farm card to review sample sold quantities and amounts."
+                : "Tap a farm card to review owner sales across the platform."
+            }
+          >
             {demoMode ? (
-              <View style={{ gap: 10 }}>
-                {farms.map((farm) => (
-                  <FarmReportCard key={farm.id} farm={farm} />
-                ))}
-              </View>
+              <DemoFarmReportPanel farms={farms} />
             ) : !canSeeFarmReports ? (
               <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
                 {t("You need admin permission to view farm reports.")}
@@ -572,25 +649,21 @@ export function AdminDashboard({
                   gap: 6,
                 }}
               >
-                <Text style={{ color: "#B91C1C", fontFamily: SEMIBOLD, fontSize: 13 }}>
-                  {t("Could not load farm reports.")}
-                </Text>
-                <Text style={{ color: "#B91C1C", fontFamily: REGULAR, fontSize: 11, lineHeight: 17 }}>
-                  {getApiErrorMessage(farmReportsQuery.error) ?? t("Please try again.")}
-                </Text>
+                <StatusBanner
+                  message={`${t("Could not load farm reports.")} ${formatApiUserMessage(farmReportsQuery.error, t, {
+                    fallback: t("Please try again."),
+                  })}`}
+                  variant="error"
+                />
               </View>
             ) : liveFarms.length ? (
-              <View style={{ gap: 10 }}>
-                {liveFarms.map((farm) => (
-                  <LiveFarmReportCard key={farm.unit_id} farm={farm} />
-                ))}
-              </View>
+              <LiveFarmReportPanel farms={liveFarms} />
             ) : (
               <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
                 {t("No farm units reported yet.")}
               </Text>
             )}
-          </View>
+          </CollapsibleSection>
         </View>
       </ScrollView>
     </SafeAreaView>

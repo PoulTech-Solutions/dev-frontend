@@ -7,12 +7,33 @@ import { Modal, Pressable, Text, View, useWindowDimensions } from "react-native"
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SIDEBAR_BREAKPOINT, SIDEBAR_WIDTH, useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
+import { isMockAuthEnabled } from "../../hooks/useAuth";
+import { useBillingPlans, useMySubscription } from "../../hooks/usePlatformBilling";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useShellStore } from "../../store/useShellStore";
 import { useSubscriptionStore } from "../../store/useSubscriptionStore";
 import { firstName, fullName } from "../../utils/displayName";
 import { planById } from "../../utils/subscriptionPlans";
 import { useLanguage } from "../../utils/i18n";
+
+function usePlanBadge() {
+  const planId = useSubscriptionStore((state) => state.planId);
+  const local = planById(planId);
+  const liveSubscription = useMySubscription(!isMockAuthEnabled);
+  const livePlans = useBillingPlans(!isMockAuthEnabled);
+  const livePlan = livePlans.data?.find((item) => item.id === liveSubscription.data?.plan_id);
+  if (!isMockAuthEnabled && livePlans.data?.length) {
+    if (livePlan) {
+      return {
+        name: livePlan.name,
+        color: /advance|pro/i.test(livePlan.code) ? "#15803D" : "#0369A1",
+        background: /advance|pro/i.test(livePlan.code) ? "#DCFCE7" : "#E0F2FE",
+      };
+    }
+    return { name: "No plan", color: "#64748B", background: "#F1F5F9" };
+  }
+  return { name: local.name, color: local.color, background: local.background };
+}
 
 const ACTIVE = "#16A34A";
 
@@ -45,12 +66,11 @@ export function AppMobileHeader() {
   const [menuOpen, setMenuOpen] = useState(false);
   const user = useAuthStore((store) => store.user);
   const setSidebarOpen = useShellStore((state) => state.setSidebarOpen);
-  const planId = useSubscriptionStore((state) => state.planId);
   const hydratePlan = useSubscriptionStore((state) => state.hydrate);
   const { t } = useLanguage();
   const { colors, isDark } = useAppTheme();
   const wide = width >= SIDEBAR_BREAKPOINT;
-  const plan = planById(planId);
+  const plan = usePlanBadge();
   const shownName = firstName(user?.name) || fullName(user?.name) || t("Your profile");
 
   useEffect(() => {
@@ -245,13 +265,12 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const user = useAuthStore((store) => store.user);
-  const planId = useSubscriptionStore((state) => state.planId);
   const hydratePlan = useSubscriptionStore((state) => state.hydrate);
   const { t } = useLanguage();
   const { colors, isDark } = useAppTheme();
   const { sidebarVisible } = useAppLayout();
   const setSidebarOpen = useShellStore((state) => state.setSidebarOpen);
-  const plan = planById(planId);
+  const plan = usePlanBadge();
   const shownName = firstName(user?.name) || fullName(user?.name) || t("Your profile");
 
   useEffect(() => {

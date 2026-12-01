@@ -261,6 +261,44 @@ export interface ManualPoultryRateReadResponse {
   tomorrow_editable?: boolean;
 }
 
+export interface AdminDistrictHubItem {
+  state: string;
+  district: string;
+  hub: string;
+  match_status: string;
+}
+
+export interface AdminDistrictHubListResponse {
+  items: AdminDistrictHubItem[];
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+}
+
+export function districtHubOptionKey(state: string, district: string): string {
+  return `${state}\x1f${district}`;
+}
+
+export async function fetchAdminDistrictHubs(params?: {
+  q?: string;
+  state?: string;
+  hub?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<AdminDistrictHubListResponse> {
+  const { data } = await api.get<AdminDistrictHubListResponse>("/market/admin/district-hubs", {
+    params: {
+      ...(params?.q ? { q: params.q } : {}),
+      ...(params?.state ? { state: params.state } : {}),
+      ...(params?.hub ? { hub: params.hub } : {}),
+      ...(params?.limit != null ? { limit: params.limit } : {}),
+      ...(params?.offset != null ? { offset: params.offset } : {}),
+    },
+  });
+  return data;
+}
+
 export async function fetchPoultryRates(
   product: "culls" | "broilers",
   zone: string,

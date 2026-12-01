@@ -15,6 +15,25 @@ export interface ShedDailyRecord {
   operationsVaccination?: string;
   medication?: string;
   remark?: string;
+  /** Farm-type fields aligned with Mitra daily `data` schema (culls, lift, breeder, …). */
+  typeData?: Record<string, number | string>;
+}
+
+export interface LocalHatcheryBatch {
+  id: string;
+  batchCode: string;
+  sourceFarm?: string;
+  setDate?: string;
+  eggsSet?: number;
+  candlingDate?: string;
+  candlingLoss?: number;
+  hatchDate?: string;
+  fertilityPct?: number;
+  chicksHatched?: number;
+  gradeA?: number;
+  gradeB?: number;
+  cullChicks?: number;
+  remarks?: string;
 }
 
 export interface ShedFlockBook {
@@ -25,6 +44,8 @@ export interface ShedFlockBook {
   henHoused: number;
   period: LayerPeriod;
   dailyRecords: ShedDailyRecord[];
+  /** Demo/local hatchery batches when API is off. */
+  hatcheryBatches?: LocalHatcheryBatch[];
 }
 
 export function emptyFlockBook(overrides?: Partial<ShedFlockBook>): ShedFlockBook {

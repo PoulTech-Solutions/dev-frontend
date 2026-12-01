@@ -1,22 +1,39 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { FarmUnitTypeSelect } from "../../../components/farm/FarmUnitTypeSelect";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { ModuleOption } from "../../../components/ui/ModuleOption";
 import { PictureSymbol } from "../../../components/ui/PictureSymbol";
+import { StatusBanner } from "../../../components/ui/StatusBanner";
 import { useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
+import {
+  useDeleteMitraUnit,
+  useMitraFarmTypes,
+  useMitraTrashedUnits,
+  usePurgeMitraUnit,
+  useRestoreMitraUnit,
+} from "../../../hooks/useMitra";
 import { createMitraFarmUnit, loadMitraFarms } from "../../../services/mitraFarmAdapter";
+import { FARM_TYPE_LABELS, type FarmUnitType } from "../../../services/mitraService";
 import { addShedToFarm, createShedRecord, loadFarms, saveFarm, type SavedFarm } from "../../../services/localRecords";
 import { useAuthStore } from "../../../store/useAuthStore";
-import { getApiErrorMessage } from "../../../utils/apiErrors";
+import { formatMitraUserMessage } from "../../../utils/apiErrors";
+import { confirmDestructive, confirmPermanentDelete } from "../../../utils/confirmDialog";
 import { useLanguage } from "../../../utils/i18n";
+import {
+  birdsPlacedFieldForType,
+  FALLBACK_FARM_TYPE_OPTIONS,
+  recordBookSubtitleKey,
+} from "../../../utils/mitraFarmTypes";
+import { canDeleteMitra, canWriteMitra } from "../../../utils/permissions";
 
 export default function FarmRecordsScreen() {
   const router = useRouter();
@@ -29,7 +46,15 @@ export default function FarmRecordsScreen() {
   const role = user?.role;
   const isCustomer = role === "customer";
   const liveApi = useLiveMarketApiEnabled(!isCustomer);
+  const mitraPurchased = user?.mitraPurchased !== false;
+  const canWrite = canWriteMitra(user?.backendRole, user?.permissions, mitraPurchased);
+  const canDelete = canDeleteMitra(user?.backendRole, user?.permissions, mitraPurchased);
   const phone = user?.phone?.replace(/\D/g, "") ?? "";
+  const farmTypesQuery = useMitraFarmTypes(liveApi);
+  const trashQuery = useMitraTrashedUnits(liveApi && canDelete);
+  const deleteUnit = useDeleteMitraUnit();
+  const restoreUnit = useRestoreMitraUnit();
+  const purgeUnit = usePurgeMitraUnit();
   const [farms, setFarms] = useState<SavedFarm[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [farmOpen, setFarmOpen] = useState(false);
@@ -38,6 +63,7 @@ export default function FarmRecordsScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [farmName, setFarmName] = useState("");
+  const [farmType, setFarmType] = useState<FarmUnitType>("layer");
   const [place, setPlace] = useState("");
   const [stateName, setStateName] = useState(user?.state ?? "");
   const [district, setDistrict] = useState(user?.district ?? "");
@@ -49,6 +75,16 @@ export default function FarmRecordsScreen() {
   const [eggs, setEggs] = useState("");
   const [note, setNote] = useState("");
   const columns = width >= 900 ? 3 : width >= 560 ? 2 : 1;
+  const maxUnits = farmTypesQuery.data?.max_units_per_owner ?? 10;
+  const typeOptions =
+    farmTypesQuery.data?.items?.length ? farmTypesQuery.data.items : FALLBACK_FARM_TYPE_OPTIONS;
+  const birdsField = birdsPlacedFieldForType(farmType);
+
+  useEffect(() => {
+    if (typeOptions.length && !typeOptions.some((item) => item.value === farmType)) {
+      setFarmType(typeOptions[0].value);
+    }
+  }, [typeOptions, farmType]);
   const fieldStyle = {
     minHeight: 48,
     borderWidth: 1,
@@ -73,7 +109,7 @@ export default function FarmRecordsScreen() {
         return next[0]?.id ?? null;
       });
     } catch (err) {
-      setError(getApiErrorMessage(err) ?? t("Could not load farms. Please try again."));
+      setError(formatMitraUserMessage(err, t));
       setFarms([]);
     } finally {
       setLoading(false);
@@ -86,12 +122,31 @@ export default function FarmRecordsScreen() {
     }, [refresh]),
   );
 
+  const farmTypeLabel = (value?: string) => {
+    if (!value) return "";
+    const english = FARM_TYPE_LABELS[value as FarmUnitType] ?? value;
+    return t(english);
+  };
+
   const createFarm = async () => {
     if (!userId || !farmName.trim()) return;
+    if (liveApi && !canWrite) {
+      setError(
+        mitraPurchased === false
+          ? t("Farm Mitra requires an active plan. Purchase a plan to add farm units.")
+          : t("Farm Mitra needs owner access. Sign in as a poultry owner or ask support to enable mitra permissions."),
+      );
+      return;
+    }
     setSaving(true);
     setError("");
     try {
       if (liveApi) {
+        if (farms.length >= maxUnits) {
+          setError(`${t("Maximum farm units reached")}: ${n(maxUnits)}`);
+          setSaving(false);
+          return;
+        }
         if (!contactPhone.trim() || !stateName.trim() || !district.trim()) {
           setError(t("Phone, state, and district are required."));
           setSaving(false);
@@ -100,6 +155,7 @@ export default function FarmRecordsScreen() {
         const farm = await createMitraFarmUnit({
           name: farmName.trim(),
           place: place.trim(),
+          farm_type: farmType,
           contact_phone: contactPhone.trim(),
           state: stateName.trim(),
           district: district.trim(),
@@ -115,6 +171,7 @@ export default function FarmRecordsScreen() {
           name: farmName.trim(),
           place: place.trim(),
           source: "user",
+          farmType,
           sheds: [],
         };
         await saveFarm(farm);
@@ -122,13 +179,62 @@ export default function FarmRecordsScreen() {
         setSelectedId(farm.id);
       }
       setFarmName("");
+      setFarmType("layer");
       setPlace("");
       setBirdsPlaced("");
       setFarmOpen(false);
     } catch (err) {
-      setError(getApiErrorMessage(err) ?? t("Could not save farm."));
+      setError(formatMitraUserMessage(err, t));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const moveFarmToTrash = async (farmId: string, farmNameLabel: string) => {
+    if (!liveApi || !canDelete) return;
+    const ok = await confirmDestructive({
+      title: t("Move to trash?"),
+      message: `${farmNameLabel}\n\n${t("You can restore this farm within 30 days from Trash.")}`,
+      confirmLabel: t("Move to trash"),
+    });
+    if (!ok) return;
+    setError("");
+    try {
+      await deleteUnit.mutateAsync(farmId);
+      if (selectedId === farmId) setSelectedId(null);
+      await refresh();
+      await trashQuery.refetch();
+    } catch (err) {
+      setError(formatMitraUserMessage(err, t));
+    }
+  };
+
+  const restoreFarm = async (unitId: string) => {
+    if (!canDelete) return;
+    setError("");
+    try {
+      await restoreUnit.mutateAsync(unitId);
+      await refresh();
+      await trashQuery.refetch();
+    } catch (err) {
+      setError(formatMitraUserMessage(err, t));
+    }
+  };
+
+  const purgeFarm = async (unitId: string, farmNameLabel: string) => {
+    if (!canDelete) return;
+    const ok = await confirmPermanentDelete({
+      title: t("Delete forever?"),
+      message: `${farmNameLabel}\n\n${t("This cannot be undone.")}`,
+      confirmLabel: t("Delete forever"),
+    });
+    if (!ok) return;
+    setError("");
+    try {
+      await purgeUnit.mutateAsync(unitId);
+      await trashQuery.refetch();
+    } catch (err) {
+      setError(formatMitraUserMessage(err, t));
     }
   };
 
@@ -212,37 +318,57 @@ export default function FarmRecordsScreen() {
               />
 
               <View style={{ flexDirection: "row", alignItems: "center", marginTop: 22, marginBottom: 12 }}>
-                <Text style={{ flex: 1, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                  {liveApi ? t("Farm units") : t("Farms")}
-                </Text>
-                <Pressable
-                  accessibilityLabel={t("Add a farm")}
-                  onPress={() => setFarmOpen(true)}
-                  style={{
-                    width: 44,
-                    height: 44,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: 14,
-                    backgroundColor: "#15803D",
-                  }}
-                >
-                  <Ionicons color="#FFFFFF" name="add" size={26} />
-                </Pressable>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+                    {liveApi ? t("Farm units") : t("Farms")}
+                  </Text>
+                  {liveApi ? (
+                    <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                      {n(farms.length)} / {n(maxUnits)} {t("units")}
+                    </Text>
+                  ) : null}
+                </View>
+                {canWrite || !liveApi ? (
+                  <Pressable
+                    accessibilityLabel={t("Add a farm")}
+                    onPress={() => setFarmOpen(true)}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderRadius: 14,
+                      backgroundColor: "#15803D",
+                    }}
+                  >
+                    <Ionicons color="#FFFFFF" name="add" size={26} />
+                  </Pressable>
+                ) : null}
               </View>
+
+              {liveApi && !mitraPurchased ? (
+                <Text style={{ marginBottom: 12, color: "#B45309", fontFamily: "Poppins_500Medium", fontSize: 13 }}>
+                  {t("Farm Mitra requires an active plan. Purchase a plan to add farm units.")}
+                </Text>
+              ) : null}
 
               {loading ? <ActivityIndicator color={colors.ink} style={{ marginVertical: 18 }} /> : null}
               {error ? (
-                <Text style={{ marginBottom: 12, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                  {error}
-                </Text>
+                <StatusBanner
+                  message={error}
+                  onDismiss={() => setError("")}
+                  style={{ marginBottom: 12 }}
+                  variant="error"
+                />
               ) : null}
 
               {!loading && farms.length === 0 ? (
                 <EmptyState
                   description={
                     liveApi
-                      ? "Add your first farm unit to start daily records and billing."
+                      ? mitraPurchased
+                        ? "Add your first farm unit to start daily records and billing."
+                        : "Purchase a Farm Mitra plan to register farm units."
                       : "Add a farm to begin flock records."
                   }
                   icon="leaf-outline"
@@ -255,6 +381,7 @@ export default function FarmRecordsScreen() {
                 {farms.map((farm) => {
                   const active = farm.id === selected?.id;
                   const shed = farm.sheds[0];
+                  const typeLabel = farmTypeLabel(farm.farmType || shed?.name);
                   return (
                     <View key={farm.id} style={{ width: columns === 1 ? "100%" : "50%", padding: 6 }}>
                       <Pressable
@@ -281,12 +408,37 @@ export default function FarmRecordsScreen() {
                             {farm.name}
                           </Text>
                           <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                            {farm.place || t("No place set")}
-                            {liveApi
-                              ? ` · ${n(shed?.flockBook?.dailyRecords?.length ?? 0)} ${t("days")}`
-                              : ` · ${n(farm.sheds.length)} ${t("Sheds")}`}
+                            {[
+                              typeLabel,
+                              farm.place || t("No place set"),
+                              liveApi
+                                ? `${n(shed?.flockBook?.dailyRecords?.length ?? 0)} ${t("days")}`
+                                : `${n(farm.sheds.length)} ${t("Sheds")}`,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
                           </Text>
                         </View>
+                        {liveApi && canDelete ? (
+                          <Pressable
+                            accessibilityLabel={t("Move to trash")}
+                            hitSlop={8}
+                            onPress={(event) => {
+                              event.stopPropagation?.();
+                              void moveFarmToTrash(farm.id, farm.name);
+                            }}
+                            style={{
+                              width: 36,
+                              height: 36,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              borderRadius: 10,
+                              backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                            }}
+                          >
+                            <Ionicons color="#B91C1C" name="trash-outline" size={18} />
+                          </Pressable>
+                        ) : null}
                       </Pressable>
                     </View>
                   );
@@ -375,11 +527,80 @@ export default function FarmRecordsScreen() {
                         {t("Open record book")}
                       </Text>
                       <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                        {selected.name} · {n(selected.sheds[0]?.flockBook?.dailyRecords?.length ?? 0)} {t("days")}
+                        {selected.name}
+                        {selected.farmType ? ` · ${farmTypeLabel(selected.farmType)}` : ""}
+                        {" · "}
+                        {t(recordBookSubtitleKey((selected.farmType as FarmUnitType) || "layer"))}
+                        {" · "}
+                        {n(selected.sheds[0]?.flockBook?.dailyRecords?.length ?? 0)} {t("days")}
                       </Text>
                     </View>
                     <Ionicons color={colors.muted} name="chevron-forward" size={20} />
                   </Pressable>
+                </View>
+              ) : null}
+
+              {liveApi && (trashQuery.data?.items?.length ?? 0) > 0 ? (
+                <View style={{ marginTop: 28 }}>
+                  <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+                    {t("Trash")}
+                  </Text>
+                  <Text style={{ marginBottom: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
+                    {t("Restore farms within the restore window, or delete them permanently.")}
+                  </Text>
+                  {(trashQuery.data?.items ?? []).map((unit) => (
+                    <View
+                      key={unit.id}
+                      style={{
+                        marginBottom: 10,
+                        borderRadius: 16,
+                        borderWidth: 1,
+                        borderColor: colors.line,
+                        backgroundColor: colors.card,
+                        padding: 14,
+                      }}
+                    >
+                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>{unit.name}</Text>
+                      <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                        {farmTypeLabel(unit.farm_type)}
+                        {unit.village_city || unit.district ? ` · ${unit.village_city || unit.district}` : ""}
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+                        <Pressable
+                          onPress={() => void restoreFarm(unit.id)}
+                          style={{
+                            flex: 1,
+                            minHeight: 40,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderRadius: 12,
+                            backgroundColor: "#15803D",
+                          }}
+                        >
+                          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                            {t("Restore")}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() => void purgeFarm(unit.id, unit.name)}
+                          style={{
+                            flex: 1,
+                            minHeight: 40,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderRadius: 12,
+                            borderWidth: 1,
+                            borderColor: "#FECACA",
+                            backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                          }}
+                        >
+                          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                            {t("Delete forever")}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
                 </View>
               ) : null}
             </>
@@ -387,9 +608,15 @@ export default function FarmRecordsScreen() {
         </View>
       </ScrollView>
 
-      <FormModal onClose={() => setFarmOpen(false)} title={liveApi ? "Add farm unit" : "Add a farm"} visible={farmOpen}>
+      <FormModal onClose={() => setFarmOpen(false)} title={liveApi ? t("Add farm unit") : t("Add a farm")} visible={farmOpen}>
         <View style={{ gap: 10 }}>
           <TextInput onChangeText={setFarmName} placeholder={t("Farm name")} placeholderTextColor="#94A3B8" style={fieldStyle} value={farmName} />
+          <FarmUnitTypeSelect options={typeOptions} value={farmType} onChange={setFarmType} />
+          {liveApi ? (
+            <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+              {t("Up to")} {n(maxUnits)} {t("farm units per account")}
+            </Text>
+          ) : null}
           {liveApi ? (
             <>
               <TextInput
@@ -421,20 +648,29 @@ export default function FarmRecordsScreen() {
                 style={fieldStyle}
                 value={place}
               />
-              <TextInput
-                onChangeText={setBirdsPlaced}
-                keyboardType="number-pad"
-                placeholder={t("Birds placed")}
-                placeholderTextColor="#94A3B8"
-                style={fieldStyle}
-                value={birdsPlaced}
-              />
+              {birdsField.show ? (
+                <View style={{ gap: 4 }}>
+                  <TextInput
+                    onChangeText={setBirdsPlaced}
+                    keyboardType="number-pad"
+                    placeholder={t(birdsField.labelKey)}
+                    placeholderTextColor="#94A3B8"
+                    style={fieldStyle}
+                    value={birdsPlaced}
+                  />
+                  {birdsField.hintKey ? (
+                    <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                      {t(birdsField.hintKey)}
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
             </>
           ) : (
             <TextInput onChangeText={setPlace} placeholder={t("Place")} placeholderTextColor="#94A3B8" style={fieldStyle} value={place} />
           )}
           {error && farmOpen ? (
-            <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{error}</Text>
+            <StatusBanner message={error} onDismiss={() => setError("")} style={{ marginBottom: 8 }} variant="error" />
           ) : null}
           <Pressable
             onPress={() => void createFarm()}

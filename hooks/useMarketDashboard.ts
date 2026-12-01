@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveMarketApiEnabled } from "./useMarketDemoMode";
 import {
+  fetchAdminDistrictHubs,
   fetchCitiesToday,
   fetchEggCompare,
   fetchEggCoverage,
@@ -16,10 +17,28 @@ import {
   upsertPoultryRates,
   type ManualPoultryRateUpsertRequest,
 } from "../services/marketService";
-import { useAuthStore } from "../store/useAuthStore";
 
 function useLiveMarketEnabled(extra = true) {
   return useLiveMarketApiEnabled(extra);
+}
+
+export function marketIstToday(reference = new Date()): { year: number; month: number; day: number } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(reference);
+  return {
+    year: Number(parts.find((p) => p.type === "year")?.value ?? 0),
+    month: Number(parts.find((p) => p.type === "month")?.value ?? 0),
+    day: Number(parts.find((p) => p.type === "day")?.value ?? 0),
+  };
+}
+
+export function marketIstYearMonth(reference = new Date()) {
+  const { year, month } = marketIstToday(reference);
+  return { year, month };
 }
 
 export function useMarketDashboard(
@@ -110,14 +129,16 @@ export function useEggSheet(
   year: number,
   month: number,
   enabled = true,
+  opts?: { triplet?: boolean },
 ) {
   const canFetch = useLiveMarketEnabled(enabled && Boolean(zone));
 
   return useQuery({
-    queryKey: ["market", "sheet", zone, year, month],
+    queryKey: ["market", "sheet", zone, year, month, opts?.triplet ? "live" : "hist"],
     queryFn: () => fetchEggSheet(zone!, year, month),
     enabled: canFetch,
-    staleTime: 60_000,
+    staleTime: opts?.triplet ? 0 : 60_000,
+    refetchOnMount: opts?.triplet ? "always" : false,
   });
 }
 
@@ -164,14 +185,16 @@ export function usePoultrySheet(
   year: number,
   month: number,
   enabled = true,
+  opts?: { triplet?: boolean },
 ) {
   const canFetch = useLiveMarketEnabled(enabled && Boolean(product && zone));
 
   return useQuery({
-    queryKey: ["market", "poultry-sheet", product, zone, year, month],
+    queryKey: ["market", "poultry-sheet", product, zone, year, month, opts?.triplet ? "live" : "hist"],
     queryFn: () => fetchPoultrySheet(product!, zone!, year, month),
     enabled: canFetch,
-    staleTime: 60_000,
+    staleTime: opts?.triplet ? 0 : 60_000,
+    refetchOnMount: opts?.triplet ? "always" : false,
   });
 }
 
@@ -182,6 +205,27 @@ export function useSetMarketZone() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["market"] });
     },
+  });
+}
+
+export function useAdminDistrictHubs(
+  params: { q?: string; state?: string; hub?: string; limit?: number; offset?: number },
+  enabled = true,
+) {
+  const canFetch = useLiveMarketEnabled(enabled);
+  return useQuery({
+    queryKey: [
+      "market",
+      "admin-district-hubs",
+      params.q ?? "",
+      params.state ?? "",
+      params.hub ?? "",
+      params.limit ?? 50,
+      params.offset ?? 0,
+    ],
+    queryFn: () => fetchAdminDistrictHubs(params),
+    enabled: canFetch,
+    staleTime: 60_000,
   });
 }
 
