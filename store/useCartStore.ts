@@ -1,4 +1,18 @@
 import { create } from "zustand";
+import {
+  clearMarketplaceCart,
+  getMarketplaceCart,
+  listBuyerOrders,
+  marketplaceErrorMessage,
+  removeCartItem,
+  setCartItemQty,
+  startMarketplaceCheckout,
+  toCartLine,
+  toPlacedOrder,
+  upsertCartItem,
+  verifyMarketplaceCheckout,
+  type MarketplaceCheckoutDto,
+} from "../services/marketplaceService";
 
 export type MarketProduct = {
   id: string;
@@ -12,6 +26,9 @@ export type MarketProduct = {
   picture: string;
   dealerName: string;
   dealerPhone: string;
+  imageUrl?: string | null;
+  stockQty?: number;
+  status?: string;
 };
 
 export type CartLine = {
@@ -29,66 +46,62 @@ export type PlacedOrder = {
   id: string;
   userId: string;
   createdAt: string;
-  status: "placed" | "confirmed" | "delivered";
+  status: "placed" | "paid" | "confirmed" | "delivered";
   deliveryNote: string;
   phone: string;
   items: CartLine[];
   itemCount: number;
+  /** Cart merchandise total (INR, before GST). */
+  subtotal: number;
+  /** GST amount (INR). */
+  tax: number;
+  /** Amount paid (INR, subtotal + tax). */
   total: number;
+  paymentId?: string;
+  paymentMethod?: "upi" | "card" | "netbanking";
 };
 
 interface CartState {
   userId: string | null;
   lines: CartLine[];
   orders: PlacedOrder[];
+  cartSubtotal: number;
+  cartTax: number;
+  cartTotalAmount: number;
   hydrated: boolean;
+  busy: boolean;
+  lastError: string | null;
   hydrate: (userId: string) => Promise<void>;
-  addItem: (product: MarketProduct, qty?: number) => void;
-  setQuantity: (productId: string, quantity: number) => void;
-  removeItem: (productId: string) => void;
-  clearCart: () => void;
-  placeOrder: (input: { phone: string; deliveryNote: string }) => Promise<PlacedOrder | null>;
+  refreshCart: () => Promise<void>;
+  refreshOrders: () => Promise<void>;
+  addItem: (product: MarketProduct, qty?: number) => Promise<void>;
+  setQuantity: (productId: string, quantity: number) => Promise<void>;
+  removeItem: (productId: string) => Promise<void>;
+  clearCart: () => Promise<void>;
+  beginCheckout: (input: {
+    phone: string;
+    deliveryNote: string;
+  }) => Promise<MarketplaceCheckoutDto>;
+  completeCheckout: (input: {
+    checkout: MarketplaceCheckoutDto;
+    paymentId: string;
+    paymentMethod: "upi" | "card" | "netbanking";
+    orderId?: string;
+    signature?: string;
+  }) => Promise<PlacedOrder>;
 }
 
-const WEB_KEY = "poultech.marketplace.cart.v1";
-const FILE_NAME = "poultech-marketplace-cart-v1.json";
-
-type PersistedCart = {
-  userId: string;
-  lines: CartLine[];
-  orders: PlacedOrder[];
-};
-
-async function readAll(): Promise<PersistedCart[]> {
-  try {
-    if (typeof window !== "undefined" && window.localStorage) {
-      const raw = window.localStorage.getItem(WEB_KEY);
-      return raw ? (JSON.parse(raw) as PersistedCart[]) : [];
-    }
-    const FileSystem = await import("expo-file-system/legacy");
-    const path = `${FileSystem.documentDirectory ?? ""}${FILE_NAME}`;
-    const info = await FileSystem.getInfoAsync(path);
-    if (!info.exists) return [];
-    return JSON.parse(await FileSystem.readAsStringAsync(path)) as PersistedCart[];
-  } catch {
-    return [];
-  }
-}
-
-async function writeAll(records: PersistedCart[]) {
-  const raw = JSON.stringify(records);
-  if (typeof window !== "undefined" && window.localStorage) {
-    window.localStorage.setItem(WEB_KEY, raw);
-    return;
-  }
-  const FileSystem = await import("expo-file-system/legacy");
-  const path = `${FileSystem.documentDirectory ?? ""}${FILE_NAME}`;
-  await FileSystem.writeAsStringAsync(path, raw);
-}
-
-async function persist(userId: string, lines: CartLine[], orders: PlacedOrder[]) {
-  const records = await readAll();
-  await writeAll([...records.filter((item) => item.userId !== userId), { userId, lines, orders }]);
+function applyCartDto(
+  set: (partial: Partial<CartState>) => void,
+  cart: Awaited<ReturnType<typeof getMarketplaceCart>>,
+) {
+  set({
+    lines: cart.items.map(toCartLine),
+    cartSubtotal: cart.subtotal,
+    cartTax: cart.tax,
+    cartTotalAmount: cart.total,
+    lastError: null,
+  });
 }
 
 export function cartItemCount(lines: CartLine[]): number {
@@ -103,87 +116,138 @@ export const useCartStore = create<CartState>((set, get) => ({
   userId: null,
   lines: [],
   orders: [],
+  cartSubtotal: 0,
+  cartTax: 0,
+  cartTotalAmount: 0,
   hydrated: false,
+  busy: false,
+  lastError: null,
 
   hydrate: async (userId) => {
-    const records = await readAll();
-    const current = records.find((item) => item.userId === userId);
-    set({
-      userId,
-      lines: current?.lines ?? [],
-      orders: current?.orders ?? [],
-      hydrated: true,
+    set({ userId, busy: true, lastError: null });
+    try {
+      const [cart, orders] = await Promise.all([
+        getMarketplaceCart(),
+        listBuyerOrders({ limit: 50, offset: 0 }),
+      ]);
+      set({
+        lines: cart.items.map(toCartLine),
+        cartSubtotal: cart.subtotal,
+        cartTax: cart.tax,
+        cartTotalAmount: cart.total,
+        orders: orders.items.map(toPlacedOrder),
+        hydrated: true,
+        busy: false,
+        lastError: null,
+      });
+    } catch (error) {
+      set({
+        lines: [],
+        orders: [],
+        cartSubtotal: 0,
+        cartTax: 0,
+        cartTotalAmount: 0,
+        hydrated: true,
+        busy: false,
+        lastError: marketplaceErrorMessage(error, "Could not load marketplace cart."),
+      });
+    }
+  },
+
+  refreshCart: async () => {
+    if (!get().userId) return;
+    const cart = await getMarketplaceCart();
+    applyCartDto(set, cart);
+  },
+
+  refreshOrders: async () => {
+    if (!get().userId) return;
+    const orders = await listBuyerOrders({ limit: 50, offset: 0 });
+    set({ orders: orders.items.map(toPlacedOrder) });
+  },
+
+  addItem: async (product, qty = 1) => {
+    if (!get().userId) return;
+    set({ busy: true, lastError: null });
+    try {
+      const existing = get().lines.find((line) => line.productId === product.id);
+      const nextQty = (existing?.quantity ?? 0) + Math.max(1, qty);
+      const cart = await upsertCartItem(product.id, nextQty);
+      applyCartDto(set, cart);
+    } catch (error) {
+      set({ lastError: marketplaceErrorMessage(error, "Could not update cart.") });
+      throw error;
+    } finally {
+      set({ busy: false });
+    }
+  },
+
+  setQuantity: async (productId, quantity) => {
+    if (!get().userId) return;
+    set({ busy: true, lastError: null });
+    try {
+      const cart = await setCartItemQty(productId, Math.max(0, quantity));
+      applyCartDto(set, cart);
+    } catch (error) {
+      set({ lastError: marketplaceErrorMessage(error, "Could not update quantity.") });
+      throw error;
+    } finally {
+      set({ busy: false });
+    }
+  },
+
+  removeItem: async (productId) => {
+    if (!get().userId) return;
+    set({ busy: true, lastError: null });
+    try {
+      const cart = await removeCartItem(productId);
+      applyCartDto(set, cart);
+    } catch (error) {
+      set({ lastError: marketplaceErrorMessage(error, "Could not remove item.") });
+      throw error;
+    } finally {
+      set({ busy: false });
+    }
+  },
+
+  clearCart: async () => {
+    if (!get().userId) return;
+    set({ busy: true, lastError: null });
+    try {
+      const cart = await clearMarketplaceCart();
+      applyCartDto(set, cart);
+    } catch (error) {
+      set({ lastError: marketplaceErrorMessage(error, "Could not clear cart.") });
+      throw error;
+    } finally {
+      set({ busy: false });
+    }
+  },
+
+  beginCheckout: async ({ phone, deliveryNote }) => {
+    if (!get().userId) throw new Error("Sign in to checkout.");
+    return startMarketplaceCheckout({
+      phone: phone.trim(),
+      delivery_note: deliveryNote.trim(),
     });
   },
 
-  addItem: (product, qty = 1) => {
-    const { userId, lines, orders } = get();
-    if (!userId) return;
-    const existing = lines.find((line) => line.productId === product.id);
-    const nextLines = existing
-      ? lines.map((line) =>
-          line.productId === product.id ? { ...line, quantity: line.quantity + qty } : line,
-        )
-      : [
-          ...lines,
-          {
-            productId: product.id,
-            name: product.name,
-            category: product.category,
-            unit: product.unit,
-            price: product.price,
-            picture: product.picture,
-            dealerName: product.dealerName,
-            quantity: Math.max(1, qty),
-          },
-        ];
-    set({ lines: nextLines });
-    void persist(userId, nextLines, orders);
-  },
-
-  setQuantity: (productId, quantity) => {
-    const { userId, lines, orders } = get();
-    if (!userId) return;
-    const nextLines =
-      quantity <= 0
-        ? lines.filter((line) => line.productId !== productId)
-        : lines.map((line) => (line.productId === productId ? { ...line, quantity } : line));
-    set({ lines: nextLines });
-    void persist(userId, nextLines, orders);
-  },
-
-  removeItem: (productId) => {
-    const { userId, lines, orders } = get();
-    if (!userId) return;
-    const nextLines = lines.filter((line) => line.productId !== productId);
-    set({ lines: nextLines });
-    void persist(userId, nextLines, orders);
-  },
-
-  clearCart: () => {
-    const { userId, orders } = get();
-    if (!userId) return;
-    set({ lines: [] });
-    void persist(userId, [], orders);
-  },
-
-  placeOrder: async ({ phone, deliveryNote }) => {
-    const { userId, lines, orders } = get();
-    if (!userId || !lines.length) return null;
-    const order: PlacedOrder = {
-      id: `order-${Date.now()}`,
-      userId,
-      createdAt: new Date().toISOString(),
-      status: "placed",
-      deliveryNote: deliveryNote.trim(),
-      phone: phone.trim(),
-      items: lines,
-      itemCount: cartItemCount(lines),
-      total: cartTotal(lines),
-    };
-    const nextOrders = [order, ...orders];
-    set({ lines: [], orders: nextOrders });
-    await persist(userId, [], nextOrders);
-    return order;
+  completeCheckout: async ({ checkout, paymentId, paymentMethod, orderId, signature }) => {
+    const order = await verifyMarketplaceCheckout({
+      order_id: checkout.order_id,
+      razorpay_payment_id: paymentId,
+      razorpay_order_id: orderId ?? checkout.razorpay_order_id,
+      razorpay_signature: signature,
+      payment_method: paymentMethod,
+    });
+    const placed = toPlacedOrder(order);
+    set({
+      lines: [],
+      cartSubtotal: 0,
+      cartTax: 0,
+      cartTotalAmount: 0,
+      orders: [placed, ...get().orders.filter((item) => item.id !== placed.id)],
+    });
+    return placed;
   },
 }));

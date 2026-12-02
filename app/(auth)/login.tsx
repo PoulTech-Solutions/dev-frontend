@@ -32,6 +32,7 @@ import { z } from "zod";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { LanguagePicker } from "../../components/ui/LanguagePicker";
+import { StatusBanner } from "../../components/ui/StatusBanner";
 import {
   getAuthErrorMessage,
   getLoginFailureMessage,
@@ -856,47 +857,92 @@ function LoginForm() {
     </View>
   ) : null;
 
+  const googleReady = google.isConfigured && !google.isLoading;
+  const googleUnavailable = !google.isConfigured;
   const googleAction = (
-    <Pressable
-      accessibilityLabel="Continue with Google"
-      accessibilityRole="button"
-      accessibilityState={{ disabled: !google.isConfigured, busy: google.isLoading }}
-      className="cursor-pointer focus-visible:ring-2 focus-visible:ring-accent"
-      disabled={!google.isConfigured || google.isLoading}
-      onPress={() => void signInWithGoogle()}
-      style={{
-        minHeight: 48,
-        flex: 1,
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: 14,
-        borderWidth: 1,
-        borderColor: COLOR_LINE,
-        backgroundColor: colors.card,
-        opacity: !google.isConfigured ? 0.6 : 1,
-      }}
-    >
-      {google.isLoading ? (
-        <Text style={{ color: COLOR_MUTED, fontFamily: FONT_MEDIUM, fontSize: 12 }}>
-          Connecting…
-        </Text>
-      ) : (
-        <>
-          <GoogleLogo />
-          <Text
-            style={{
-              marginLeft: 8,
-              color: COLOR_PRIMARY,
-              fontFamily: FONT_SEMIBOLD,
-              fontSize: 13,
-            }}
-          >
-            Google
+    <View style={{ flex: 1, gap: 8 }}>
+      <Pressable
+        accessibilityLabel={
+          googleUnavailable
+            ? t("Google Sign-In unavailable")
+            : google.isLoading
+              ? t("Opening Google…")
+              : t("Continue with Google")
+        }
+        accessibilityRole="button"
+        accessibilityState={{ disabled: !google.isConfigured, busy: google.isLoading }}
+        className="cursor-pointer focus-visible:ring-2 focus-visible:ring-accent"
+        disabled={!google.isConfigured || google.isLoading}
+        onPress={() => void signInWithGoogle()}
+        style={{
+          minHeight: 48,
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          borderRadius: 14,
+          borderWidth: 1.5,
+          borderColor: googleUnavailable ? "#CBD5E1" : googleReady ? "#94A3B8" : COLOR_LINE,
+          backgroundColor: googleUnavailable ? "#F8FAFC" : colors.card,
+          opacity: googleUnavailable ? 0.85 : 1,
+        }}
+      >
+        {google.isLoading ? (
+          <Text style={{ color: COLOR_MUTED, fontFamily: FONT_MEDIUM, fontSize: 13 }}>
+            {t("Opening Google…")}
           </Text>
-        </>
-      )}
-    </Pressable>
+        ) : (
+          <>
+            <GoogleLogo />
+            <Text
+              style={{
+                marginLeft: 8,
+                color: googleUnavailable ? "#94A3B8" : COLOR_PRIMARY,
+                fontFamily: FONT_SEMIBOLD,
+                fontSize: 13,
+              }}
+            >
+              {t("Continue with Google")}
+            </Text>
+          </>
+        )}
+      </Pressable>
+      <View
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "center",
+          gap: 6,
+          minHeight: 18,
+        }}
+      >
+        <View
+          style={{
+            width: 7,
+            height: 7,
+            borderRadius: 4,
+            backgroundColor: googleUnavailable
+              ? "#F59E0B"
+              : google.isLoading
+                ? "#64748B"
+                : "#16A34A",
+          }}
+        />
+        <Text
+          style={{
+            color: googleUnavailable ? "#B45309" : google.isLoading ? COLOR_MUTED : "#15803D",
+            fontFamily: FONT_MEDIUM,
+            fontSize: 11,
+            textAlign: "center",
+          }}
+        >
+          {googleUnavailable
+            ? t("Unavailable — Google Sign-In is not set up")
+            : google.isLoading
+              ? t("Opening Google…")
+              : t("Ready — tap to sign in with Google")}
+        </Text>
+      </View>
+    </View>
   );
 
   const brandHeader = (
@@ -961,40 +1007,15 @@ function LoginForm() {
       {demoAccessHint}
 
       {banner ? (
-        <Animated.View
-          accessibilityLiveRegion="polite"
-          style={[
-            {
-              marginTop: 14,
-              flexDirection: "row",
-              alignItems: "center",
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: bannerIsError ? "#FECACA" : "#BBF7D0",
-              backgroundColor: bannerIsError ? "#FEF2F2" : "#F0FDF4",
-              paddingHorizontal: 12,
-              paddingVertical: 10,
-            },
-            toastStyle,
-          ]}
-        >
-          <Ionicons
-            color={bannerIsError ? "#B91C1C" : "#166534"}
-            name={bannerIsError ? "alert-circle-outline" : "checkmark-circle-outline"}
-            size={17}
-          />
-          <Text
-            style={{
-              flex: 1,
-              marginLeft: 8,
-              color: bannerIsError ? "#991B1B" : "#166534",
-              fontFamily: FONT_REGULAR,
-              fontSize: 12,
-              lineHeight: 18,
+        <Animated.View style={[{ marginTop: 14 }, toastStyle]}>
+          <StatusBanner
+            message={bannerIsError ? banner : t(banner)}
+            onDismiss={() => {
+              setBanner("");
+              setBannerIsError(false);
             }}
-          >
-            {bannerIsError ? banner : t(banner)}
-          </Text>
+            variant={bannerIsError ? "error" : "success"}
+          />
         </Animated.View>
       ) : null}
 
@@ -1440,19 +1461,6 @@ function LoginForm() {
       >
         {googleAction}
       </View>
-      {!google.isConfigured ? (
-        <Text
-          style={{
-            marginTop: 7,
-            textAlign: "center",
-            color: COLOR_MUTED,
-            fontFamily: FONT_REGULAR,
-            fontSize: 11,
-          }}
-        >
-          {t("Google Sign-In not configured")}
-        </Text>
-      ) : null}
     </Animated.View>
   );
 

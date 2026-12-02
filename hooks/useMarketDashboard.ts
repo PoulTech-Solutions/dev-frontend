@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLiveMarketApiEnabled } from "./useMarketDemoMode";
 import {
+  fetchAdminDistrictHubs,
   fetchCitiesToday,
   fetchEggCompare,
   fetchEggCoverage,
@@ -9,7 +10,6 @@ import {
   fetchPoultryCoverage,
   fetchPoultrySheet,
   fetchPoultryTrend,
-  fetchAdminDistrictHubs,
   fetchMarketDashboard,
   fetchMarketZones,
   fetchPoultryRates,
@@ -17,13 +17,11 @@ import {
   upsertPoultryRates,
   type ManualPoultryRateUpsertRequest,
 } from "../services/marketService";
-import { useAuthStore } from "../store/useAuthStore";
 
 function useLiveMarketEnabled(extra = true) {
   return useLiveMarketApiEnabled(extra);
 }
 
-/** Calendar date in Asia/Kolkata (for NECC today / y-t-t). */
 export function marketIstToday(reference = new Date()): { year: number; month: number; day: number } {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
@@ -56,7 +54,7 @@ export function useMarketDashboard(
     enabled: canFetch,
     staleTime: 60_000,
     refetchInterval: opts?.refetchInterval,
-    refetchOnMount: zone ? "always" : false,
+    refetchOnMount: false,
     retry: 1,
   });
 }

@@ -17,6 +17,7 @@ import {
 } from "../services/authService";
 import type { AuthUser } from "../store/useAuthStore";
 import { isMockAuthEnabled as resolveMockAuthEnabled } from "../utils/apiConfig";
+import { formatApiUserMessage, parseApiError } from "../utils/apiErrors";
 
 /** Mock auth is dev-only; never enabled in production bundles (reverse-engineering safety). */
 export const isMockAuthEnabled = resolveMockAuthEnabled();
@@ -457,8 +458,13 @@ function fieldErrorLines(details: unknown): string[] {
 /**
  * Maps backend `{ error: { code, message, details? } }` to user-visible text.
  * Prefers field `details` on 422; adds retry hints on 429.
+ * Network / timeout use the shared formatter (no raw Axios text).
  */
 export function getAuthErrorMessage(error: unknown): string {
+  const parsed = parseApiError(error);
+  if (parsed.kind === "network" || parsed.kind === "timeout") {
+    return formatApiUserMessage(error);
+  }
   if (axios.isAxiosError(error)) {
     const payload = error.response?.data as
       | {
@@ -483,6 +489,20 @@ export function getAuthErrorMessage(error: unknown): string {
       }
       return base;
     }
+    const mapped = formatApiUserMessage(error);
+    if (mapped && mapped !== "Something went wrong. Please try again.") {
+      // Prefer shared code maps (Google, session, etc.) when they apply.
+      const code = payload?.error?.code;
+      if (
+        code === "invalid_google_token" ||
+        code === "google_not_configured" ||
+        code === "unverified_google_email" ||
+        code === "missing_token" ||
+        code === "invalid_token"
+      ) {
+        return mapped;
+      }
+    }
     const code = payload?.error?.code;
     const topMessage = payload?.error?.message;
     if (code === "validation_error" && topMessage && !fieldErrors?.length) {
@@ -503,10 +523,10 @@ export function getAuthErrorMessage(error: unknown): string {
         )
         .join(" ");
     }
-    return error.message || "The authentication request failed. Please try again.";
+    return formatApiUserMessage(error, undefined, {
+      fallback: "The authentication request failed. Please try again.",
+    });
   }
 
-  return error instanceof Error
-    ? error.message
-    : "Something went wrong. Please try again.";
+  return formatApiUserMessage(error);
 }

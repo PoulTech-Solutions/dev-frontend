@@ -29,7 +29,8 @@
       "expo-secure-store",
       "expo-font",
       "expo-web-browser",
-      "expo-asset"
+      "expo-asset",
+      "@react-native-google-signin/google-signin"
     ],
     "ios": {
       "bundleIdentifier": "com.poultech.solutions",

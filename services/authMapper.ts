@@ -14,17 +14,16 @@ export function mapProfileToAuthUser(profile: Record<string, unknown>): AuthUser
   const last = String(profile.last_name ?? "").trim();
   const name = [first, last].filter(Boolean).join(" ") || String(profile.email ?? "User");
   const backendRole = String(profile.role ?? "user");
-  const permsRaw = profile.permissions;
-  const permissions = Array.isArray(permsRaw)
-    ? permsRaw.map((p) => String(p)).filter(Boolean)
+  const rawPerms = profile.permissions;
+  const permissions = Array.isArray(rawPerms)
+    ? rawPerms.map((p) => String(p)).filter(Boolean)
     : undefined;
-  const mitraPurchased = profile.mitra_purchased !== false;
+  const mitraPurchased =
+    typeof profile.mitra_purchased === "boolean" ? profile.mitra_purchased : true;
   return {
     id: String(profile.user_id ?? profile.id ?? ""),
     name,
     backendRole,
-    permissions,
-    mitraPurchased,
     email: profile.email ? String(profile.email) : undefined,
     phone: profile.phone ? String(profile.phone) : undefined,
     city: profile.village_city ? String(profile.village_city) : undefined,
@@ -34,6 +33,8 @@ export function mapProfileToAuthUser(profile: Record<string, unknown>): AuthUser
     pincode: profile.pincode ? String(profile.pincode) : undefined,
     farmName: profile.region ? String(profile.region) : undefined,
     role: mapBackendRole(backendRole),
+    permissions,
+    mitraPurchased,
     isProfileComplete: Boolean(profile.is_profile_complete),
     mustVerifyEmail: Boolean(profile.must_verify_email),
   };

@@ -1,8 +1,4 @@
-import type {
-  MarketDashboardResponse,
-  MarketPoultrySheetResponse,
-  MarketRateCard,
-} from "../services/marketService";
+import type { MarketDashboardResponse, MarketRateCard } from "../services/marketService";
 import type { AdminDemoRate } from "../store/useAdminDemoStore";
 
 export const MARKET_LIVE_PRODUCT_IDS = ["eggs", "culls", "broilers"] as const;
@@ -58,7 +54,7 @@ export const MARKET_RATE_LAYOUT: AdminDemoRate[] = [
   },
 ];
 
-export function parseMarketAmount(raw: string | null | undefined): number | null {
+export function parseMarketAmount(raw: string | undefined): number | null {
   const text = raw?.trim();
   if (!text) return null;
   const n = Number(text);
@@ -78,16 +74,46 @@ function emptyRateShell(rate: AdminDemoRate): AdminDemoRate {
   };
 }
 
+function latestSeriesValue(series: number[] | undefined): string {
+  if (!series?.length) return "";
+  for (let i = series.length - 1; i >= 0; i -= 1) {
+    if (Number.isFinite(series[i])) return String(series[i]);
+  }
+  return "";
+}
+
+/** True when the API card has any price the UI can show (today or published series). */
+export function apiCardHasDisplayablePrice(card: MarketRateCard | undefined): boolean {
+  if (!card) return false;
+  if (parseMarketAmount(card.value) !== null) return true;
+  if (parseMarketAmount(card.previousValue) !== null) return true;
+  if (parseMarketAmount(card.nextValue) !== null) return true;
+  if (card.month?.some((n) => Number.isFinite(n))) return true;
+  if (card.year?.some((n) => Number.isFinite(n))) return true;
+  if (card.history?.some((n) => Number.isFinite(n))) return true;
+  return false;
+}
+
 function mapApiCardToRate(shell: AdminDemoRate, live: MarketRateCard): AdminDemoRate {
-  const value = live.value?.trim() ?? "";
-  const previousValue = live.previousValue?.trim() ?? "";
+  // NECC / admin often omit "today" (holiday, lag). Prefer calendar fields, then series.
+  let value = live.value?.trim() ?? "";
+  if (!value) value = latestSeriesValue(live.month);
+  if (!value) value = latestSeriesValue(live.history);
+  if (!value) value = latestSeriesValue(live.year);
+
+  let previousValue = live.previousValue?.trim() ?? "";
+  if (!previousValue && live.month && live.month.length >= 2) {
+    const prev = live.month[live.month.length - 2];
+    if (Number.isFinite(prev)) previousValue = String(prev);
+  }
+
   return {
     ...shell,
     title: live.title || shell.title,
     unit: live.unit || shell.unit,
     value,
     previousValue,
-    nextValue: live.nextValue ?? "",
+    nextValue: live.nextValue?.trim() ?? "",
     month: [...(live.month ?? [])],
     year: [...(live.year ?? [])],
     history: [...(live.history ?? [])],
@@ -121,89 +147,28 @@ export function isLiveMarketRateId(
   data: MarketDashboardResponse | undefined,
 ): boolean {
   if (demoMode || !LIVE_ID_SET.has(id)) return false;
-  return hasMarketRateCard(id, data);
-}
-
-/** Show yesterday / today / tomorrow row (strict calendar; today may be blank). */
-export function shouldShowMarketTriplet(
-  cardId: string,
-  demoMode: boolean,
-  data: MarketDashboardResponse | undefined,
-  rate: AdminDemoRate | undefined,
-  opts?: { poultrySheet?: MarketPoultrySheetResponse },
-): boolean {
-  if (cardId === "feed") return Boolean(parseMarketAmount(rate?.value));
-  if (!LIVE_ID_SET.has(cardId)) return Boolean(parseMarketAmount(rate?.value));
-  if (demoMode) return parseMarketAmount(rate?.value) !== null;
-  if (cardId === "culls" || cardId === "broilers") {
-    if (hubHasPoultryProduct(cardId, data, opts?.poultrySheet)) return true;
-  } else if (hasMarketRateCard(cardId, data)) {
-    return true;
-  }
-  return (
-    parseMarketAmount(rate?.value) !== null ||
-    parseMarketAmount(rate?.previousValue) !== null ||
-    parseMarketAmount(rate?.nextValue) !== null
-  );
+  const card = data?.rates?.find((item) => item.id === id);
+  // Do not require today's value — admin/NECC sheets may only have prior days in the series.
+  return apiCardHasDisplayablePrice(card);
 }
 
 export function hasDynamicMarketValue(rate: AdminDemoRate | undefined): boolean {
-  return parseMarketAmount(rate?.value) !== null;
-}
-
-/** Dashboard returned this product (even if today is N/A on the strict IST calendar). */
-export function hasMarketRateCard(
-  id: string,
-  data: MarketDashboardResponse | undefined,
-): boolean {
-  return Boolean(data?.rates?.some((item) => item.id === id));
-}
-
-export function hasPoultryCalendarHint(rate: AdminDemoRate | undefined): boolean {
   if (!rate) return false;
-  return (
-    parseMarketAmount(rate.previousValue) !== null ||
-    parseMarketAmount(rate.nextValue) !== null ||
-    (rate.history?.length ?? 0) > 0
-  );
+  if (parseMarketAmount(rate.value) !== null) return true;
+  if (parseMarketAmount(rate.previousValue) !== null) return true;
+  if (parseMarketAmount(rate.nextValue) !== null) return true;
+  if (rate.month?.some((n) => Number.isFinite(n))) return true;
+  return false;
 }
 
-export function poultrySheetHasDays(sheet: MarketPoultrySheetResponse | undefined): boolean {
-  return Array.isArray(sheet?.days) && sheet.days.length > 0;
-}
-
-/** IST calendar y/t/t from poultry sheet API (strict; per-hub). */
-export function poultryCalendarTriplet(
-  sheet: MarketPoultrySheetResponse | undefined,
-  istDay: number,
-): { yesterday: number | null; today: number | null; tomorrow: number | null } {
-  if (!sheet) {
-    return { yesterday: null, today: null, tomorrow: null };
-  }
-  const fromFields = {
-    yesterday: parseMarketAmount(sheet.yesterday),
-    today: parseMarketAmount(sheet.today),
-    tomorrow: parseMarketAmount(sheet.tomorrow),
-  };
-  if (fromFields.yesterday !== null || fromFields.today !== null || fromFields.tomorrow !== null) {
-    return fromFields;
-  }
-  if (!istDay || !Array.isArray(sheet.days)) {
-    return fromFields;
-  }
-  const byDay = new Map(sheet.days.map((row) => [row.day, row.price] as const));
-  const pick = (day: number) => parseMarketAmount(byDay.get(day));
-  return {
-    yesterday: pick(istDay - 1),
-    today: pick(istDay),
-    tomorrow: pick(istDay + 1),
-  };
-}
-
-export function hubHasPoultryProduct(
-  productId: "culls" | "broilers",
-  data: MarketDashboardResponse | undefined,
-  sheet: MarketPoultrySheetResponse | undefined,
-): boolean {
-  return hasMarketRateCard(productId, data) || poultrySheetHasDays(sheet);
+/** Prefer API ticker value; if blank, use merged card display value. */
+export function resolveTickerDisplayValue(
+  tickerValue: string | undefined,
+  rate: AdminDemoRate | undefined,
+): string | null {
+  const fromTicker = parseMarketAmount(tickerValue);
+  if (fromTicker !== null) return String(fromTicker);
+  const fromRate = parseMarketAmount(rate?.value);
+  if (fromRate !== null) return String(fromRate);
+  return null;
 }

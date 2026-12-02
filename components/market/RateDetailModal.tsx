@@ -353,7 +353,7 @@ export function RateDetailModal({
       return { yesterday: null as number | null, today: null as number | null, tomorrow: null as number | null };
     }
     const byDay = new Map(days.map((row) => [row.day, row.price] as const));
-    const pick = (day: number) => parseMarketAmount(byDay.get(day));
+    const pick = (day: number) => parseMarketAmount(byDay.get(day) ?? undefined);
     return {
       yesterday: pick(istCalendar.day - 1),
       today: pick(istCalendar.day),

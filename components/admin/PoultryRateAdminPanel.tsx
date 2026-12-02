@@ -22,7 +22,8 @@ import {
 import { districtHubOptionKey, type AdminDistrictHubItem } from "../../services/marketService";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
-import { getApiErrorMessage } from "../../utils/apiErrors";
+import { StatusBanner } from "../ui/StatusBanner";
+import { formatApiUserMessage } from "../../utils/apiErrors";
 import type { MarketRateCard } from "../../services/marketService";
 
 const REGULAR = "Poppins_400Regular";
@@ -918,23 +919,12 @@ export function PoultryRateAdminPanel() {
           ) : null}
 
           {upsertMutation.isError ? (
-            <View
-              style={{
-                flexDirection: "row",
-                alignItems: "flex-start",
-                gap: 8,
-                padding: 10,
-                borderRadius: 10,
-                backgroundColor: "#FEF2F2",
-                borderWidth: 1,
-                borderColor: "#FECACA",
-              }}
-            >
-              <Ionicons color="#B91C1C" name="alert-circle-outline" size={16} />
-              <Text style={{ flex: 1, color: "#B91C1C", fontFamily: REGULAR, fontSize: 11 }}>
-                {getApiErrorMessage(upsertMutation.error) ?? t("Could not save rates. Check zone and permissions.")}
-              </Text>
-            </View>
+            <StatusBanner
+              message={formatApiUserMessage(upsertMutation.error, t, {
+                fallback: t("Could not save rates. Check zone and permissions."),
+              })}
+              variant="error"
+            />
           ) : null}
         </View>
       </FormModal>

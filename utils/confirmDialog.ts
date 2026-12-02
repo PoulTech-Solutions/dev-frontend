@@ -7,6 +7,23 @@ type ConfirmOpts = {
   cancelLabel?: string;
 };
 
+/** Neutral confirm (purchase, apply, etc.) — web + native. */
+export function confirmAction(opts: ConfirmOpts): Promise<boolean> {
+  const confirmLabel = opts.confirmLabel ?? "OK";
+  const cancelLabel = opts.cancelLabel ?? "Cancel";
+
+  if (Platform.OS === "web") {
+    return Promise.resolve(window.confirm(`${opts.title}\n\n${opts.message}`));
+  }
+
+  return new Promise((resolve) => {
+    Alert.alert(opts.title, opts.message, [
+      { text: cancelLabel, style: "cancel", onPress: () => resolve(false) },
+      { text: confirmLabel, onPress: () => resolve(true) },
+    ]);
+  });
+}
+
 /** Works on web (window.confirm) and native (Alert). Never deletes in one tap without user OK. */
 export function confirmDestructive(opts: ConfirmOpts): Promise<boolean> {
   const confirmLabel = opts.confirmLabel ?? "Remove";

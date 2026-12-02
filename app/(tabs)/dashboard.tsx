@@ -5,9 +5,9 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AdminDashboard } from "../../components/admin/AdminDashboard";
+import { OwnerMitraDashboardPanel } from "../../components/mitra/OwnerMitraDashboardPanel";
 import { ApiConfigBanner } from "../../components/market/ApiConfigBanner";
-import { MarketHubPicker } from "../../components/market/MarketHubPicker";
-import { MarketLocationPrompt } from "../../components/market/MarketLocationPrompt";
+import { MarketHubNote } from "../../components/market/MarketHubPicker";
 import { RateDetailModal, type RateCardId } from "../../components/market/RateDetailModal";
 import { PictureSymbol, type PictureName } from "../../components/ui/PictureSymbol";
 import { RateTicker } from "../../components/ui/RateTicker";
@@ -15,8 +15,9 @@ import { MainCard } from "../../components/ui/MainCard";
 import { pageToneColor, SectionTitle, type CardTone } from "../../components/ui/SectionTitle";
 import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
-import { marketIstToday, useMarketDashboard, usePoultrySheet } from "../../hooks/useMarketDashboard";
+import { useMarketDashboard } from "../../hooks/useMarketDashboard";
 import { useMarketDemoMode } from "../../hooks/useMarketDemoMode";
+import { useMitraDashboard } from "../../hooks/useMitra";
 import {
   loadFarms,
   subscribeFarmsChanged,
@@ -25,7 +26,6 @@ import {
   type SavedFarm,
 } from "../../services/localRecords";
 import { loadMitraFarms } from "../../services/mitraFarmAdapter";
-import { canReadMitra, isInternalAccount } from "../../utils/permissions";
 import { latestFlockSize } from "../../utils/farmRecordCalc";
 import {
   rateDelta,
@@ -37,16 +37,15 @@ import { useAuthStore } from "../../store/useAuthStore";
 import { DEMO_PRODUCTS, DEMO_RAW_MATERIALS } from "../../utils/demoData";
 import { firstName } from "../../utils/displayName";
 import { useLanguage } from "../../utils/i18n";
-import { getApiErrorCode, getApiErrorMessage } from "../../utils/apiErrors";
+import { StatusBanner } from "../../components/ui/StatusBanner";
+import { formatApiUserMessage, getApiErrorCode } from "../../utils/apiErrors";
 import {
-  hasPoultryCalendarHint,
-  hubHasPoultryProduct,
+  hasDynamicMarketValue,
   isLiveMarketRateId,
-  poultryCalendarTriplet,
-  shouldShowMarketTriplet,
   MARKET_RATE_LAYOUT,
   mergeLiveMarketRates,
   parseMarketAmount,
+  resolveTickerDisplayValue,
 } from "../../utils/marketRates";
 
 type RateDetail = { id: RateCardId; window: RateWindow };
@@ -131,6 +130,8 @@ export default function DashboardScreen() {
   const demoRates = useAdminDemoStore((state) => state.rates);
   const demoMode = useMarketDemoMode();
   const marketQuery = useMarketDashboard(null, true, { refetchInterval: 5 * 60_000 });
+  const isPoultryOwner = user?.role === "poultry_owner";
+  const mitraDashboardQuery = useMitraDashboard(isPoultryOwner && !demoMode, { recent_limit: 3 });
   const [rateDetail, setRateDetail] = useState<RateDetail | null>(null);
   const [farms, setFarms] = useState<SavedFarm[]>([]);
   const [farmSummary, setFarmSummary] = useState<FarmPortfolioSummary | null>(null);
@@ -139,16 +140,14 @@ export default function DashboardScreen() {
   const materialsBeside = width >= 860;
   const contentWidth = Math.min(Math.max(0, width - pagePadding * 2), 1180);
   const helloName = firstName(user?.name) || t("farmer");
-  const showOwnerMitra =
-    !demoMode &&
-    Boolean(user?.id) &&
-    !isInternalAccount(user?.backendRole) &&
-    canReadMitra(user?.backendRole, user?.permissions, user?.mitraPurchased !== false);
 
   useFocusEffect(
     useCallback(() => {
-      if (!demoMode) void marketQuery.refetch();
-      if (!user?.id || !showOwnerMitra) return;
+      if (!demoMode) {
+        void marketQuery.refetch();
+        if (user?.role === "poultry_owner") void mitraDashboardQuery.refetch();
+      }
+      if (!user?.id || user.role === "admin") return;
       let active = true;
       const refresh = () => {
         if (!demoMode) {
@@ -183,19 +182,12 @@ export default function DashboardScreen() {
         active = false;
         unsubscribe();
       };
-    }, [demoMode, marketQuery.refetch, showOwnerMitra, user?.id]),
+    }, [user?.id, user?.role, demoMode, marketQuery.refetch, mitraDashboardQuery.refetch]),
   );
 
   const marketErrorCode = getApiErrorCode(marketQuery.error);
   const needsMarketLocation = !demoMode && marketErrorCode === "profile_location_required";
-  const missingProfileLocation =
-    !demoMode &&
-    Boolean(user) &&
-    !user?.pincode?.trim();
-  const zoneMatchStatus = marketQuery.data?.metadata?.match_status;
-  const showLocationPrompt = missingProfileLocation || needsMarketLocation;
-  const showFallbackHubNotice =
-    !demoMode && zoneMatchStatus === "fallback" && Boolean(marketQuery.data?.metadata?.selected_zone);
+  const hasProfileLocation = Boolean(user?.pincode?.trim());
   const marketLoading = !demoMode && marketQuery.isLoading;
   const marketSyncMissing = !demoMode && marketErrorCode === "market_data_unavailable";
 
@@ -206,33 +198,36 @@ export default function DashboardScreen() {
 
   const liveZone =
     marketQuery.data?.metadata?.resolved_zone ?? marketQuery.data?.metadata?.selected_zone ?? null;
-  const istCalendar = marketIstToday();
-  const hubForSheets = !demoMode ? liveZone : null;
-  const cullsSheetQuery = usePoultrySheet(
-    "culls",
-    hubForSheets,
-    istCalendar.year,
-    istCalendar.month,
-    Boolean(hubForSheets),
-    { triplet: true },
-  );
-  const broilersSheetQuery = usePoultrySheet(
-    "broilers",
-    hubForSheets,
-    istCalendar.year,
-    istCalendar.month,
-    Boolean(hubForSheets),
-    { triplet: true },
-  );
 
   const tickerItems = useMemo(() => {
     if (!demoMode) {
+      const rateByTitleHint: Record<string, string> = {
+        "Egg rate": "eggs",
+        Eggs: "eggs",
+        "Culls rate": "culls",
+        "Culls birds": "culls",
+        "Broiler rate": "broilers",
+        Broilers: "broilers",
+      };
       const fromApi =
-        marketQuery.data?.ticker?.map((item) => ({
-          label: item.label,
-          value: item.value,
-          change: item.change,
-        })) ?? [];
+        marketQuery.data?.ticker
+          ?.map((item) => {
+            const rateId = rateByTitleHint[item.label];
+            const rate = rateId ? rates.find((row) => row.id === rateId) : undefined;
+            const display = resolveTickerDisplayValue(item.value, rate);
+            if (display === null) return null;
+            const today = Number(display);
+            const yesterday = parseMarketAmount(rate?.previousValue);
+            return {
+              label: item.label,
+              value: money(today),
+              change:
+                Number.isFinite(today) && yesterday !== null
+                  ? Math.round((today - yesterday) * 10) / 10
+                  : item.change ?? 0,
+            };
+          })
+          .filter((item): item is { label: string; value: string; change: number } => item !== null) ?? [];
       if (fromApi.length) return fromApi;
 
       return RATE_CARDS.filter((card) => card.id === "eggs" || card.id === "culls" || card.id === "broilers")
@@ -335,16 +330,16 @@ export default function DashboardScreen() {
         }}
         refreshControl={
           <RefreshControl
-            refreshing={Boolean(marketQuery.isFetching && !marketQuery.isLoading)}
+            refreshing={Boolean(
+              (marketQuery.isFetching && !marketQuery.isLoading) ||
+                (isPoultryOwner && !demoMode && mitraDashboardQuery.isFetching && !mitraDashboardQuery.isLoading),
+            )}
             onRefresh={() => {
               void (async () => {
                 const { ensureFreshAccessToken } = await import("../../services/api");
                 await ensureFreshAccessToken();
-                await Promise.all([
-                  marketQuery.refetch(),
-                  cullsSheetQuery.refetch(),
-                  broilersSheetQuery.refetch(),
-                ]);
+                await marketQuery.refetch();
+                if (isPoultryOwner && !demoMode) await mitraDashboardQuery.refetch();
               })();
             }}
           />
@@ -390,27 +385,26 @@ export default function DashboardScreen() {
                 {t("Demo mode — sample rates. Use real login with pincode for live NECC data.")}
               </Text>
             ) : null}
-            {showLocationPrompt ? <MarketLocationPrompt /> : null}
-            {!demoMode ? <MarketHubPicker selectedZone={liveZone} /> : null}
-            {showFallbackHubNotice ? (
-              <Text style={{ marginBottom: 12, color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                {t("No address yet — showing default NECC hub")}{" "}
-                <Text style={{ fontFamily: "Poppins_600SemiBold", color: theme.ink }}>
-                  {marketQuery.data?.metadata?.selected_zone}
-                </Text>
-                {". "}
-                {t("Save a pincode above for a nearer centre, or pick one in the list.")}
-              </Text>
+            {!demoMode ? (
+              <MarketHubNote hasProfileLocation={hasProfileLocation} selectedZone={liveZone} />
             ) : null}
             {marketSyncMissing ? (
-              <Text style={{ marginBottom: 12, color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                {getApiErrorMessage(marketQuery.error) ?? t("Egg rates are not synced yet. Try again later.")}
-              </Text>
+              <StatusBanner
+                message={formatApiUserMessage(marketQuery.error, t, {
+                  fallback: t("Egg rates are not synced yet. Try again later."),
+                })}
+                style={{ marginBottom: 12 }}
+                variant="info"
+              />
             ) : null}
             {!demoMode && marketQuery.error && !marketSyncMissing && !needsMarketLocation ? (
-              <Text style={{ marginBottom: 12, color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                {getApiErrorMessage(marketQuery.error) ?? t("Could not load live rates.")}
-              </Text>
+              <StatusBanner
+                message={formatApiUserMessage(marketQuery.error, t, {
+                  fallback: t("Could not load live rates."),
+                })}
+                style={{ marginBottom: 12 }}
+                variant="error"
+              />
             ) : null}
             {marketLoading ? (
               <Text style={{ marginBottom: 12, color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
@@ -428,45 +422,23 @@ export default function DashboardScreen() {
             <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
               {RATE_CARDS.map((card) => {
                 const rate = rates.find((item) => item.id === card.id);
-                const poultrySheet =
-                  card.id === "culls"
-                    ? cullsSheetQuery.data
-                    : card.id === "broilers"
-                      ? broilersSheetQuery.data
-                      : undefined;
-                const poultryTrip =
-                  card.id === "culls" || card.id === "broilers"
-                    ? poultryCalendarTriplet(poultrySheet, istCalendar.day)
-                    : null;
-                const yesterday =
-                  poultryTrip?.yesterday ?? parseMarketAmount(rate?.previousValue);
-                const today = poultryTrip?.today ?? parseMarketAmount(rate?.value);
-                const tomorrow = poultryTrip?.tomorrow ?? parseMarketAmount(rate?.nextValue);
+                const yesterday = parseMarketAmount(rate?.previousValue);
+                const today = parseMarketAmount(rate?.value);
+                const tomorrow = parseMarketAmount(rate?.nextValue);
                 const monthDelta = rate ? rateDelta(rate.month) : 0;
                 const yearDelta = rate ? rateDelta(rate.year) : 0;
-                const poultryHubLive =
-                  card.id === "culls" || card.id === "broilers"
-                    ? hubHasPoultryProduct(card.id, marketQuery.data, poultrySheet) ||
-                      hasPoultryCalendarHint(rate)
-                    : false;
-                const isLiveRate =
-                  card.id === "eggs"
-                    ? isLiveMarketRateId(card.id, demoMode, marketQuery.data)
-                    : card.id === "culls" || card.id === "broilers"
-                      ? poultryHubLive
-                      : isLiveMarketRateId(card.id, demoMode, marketQuery.data);
+                const isLiveRate = isLiveMarketRateId(card.id, demoMode, marketQuery.data);
+                const hasMergedPrice = hasDynamicMarketValue(rate);
                 const rateUnavailable =
                   !demoMode &&
-                  (card.id === "eggs" ||
-                    ((card.id === "culls" || card.id === "broilers") && !poultryHubLive)) &&
+                  (card.id === "eggs" || card.id === "culls" || card.id === "broilers") &&
                   !isLiveRate &&
+                  !hasMergedPrice &&
                   !marketLoading;
-                const showTripletRow =
-                  card.id === "culls" || card.id === "broilers"
-                    ? !demoMode && Boolean(marketQuery.isSuccess) && !marketSyncMissing
-                    : rate &&
-                      !rateUnavailable &&
-                      shouldShowMarketTriplet(card.id, demoMode, marketQuery.data, rate, { poultrySheet });
+                const showPriceRow =
+                  Boolean(rate) &&
+                  !rateUnavailable &&
+                  (today !== null || yesterday !== null || tomorrow !== null || hasMergedPrice);
                 return (
                   <View
                     key={card.id}
@@ -562,7 +534,7 @@ export default function DashboardScreen() {
                       </View>
 
                       <View style={{ padding: 12 }}>
-                        {showTripletRow ? (
+                        {showPriceRow ? (
                           <View style={{ flexDirection: "row", gap: 8 }}>
                             {(
                               [
@@ -627,7 +599,7 @@ export default function DashboardScreen() {
                           </View>
                         ) : (
                           <Text style={{ color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 14 }}>
-                            {rateUnavailable && missingProfileLocation && card.id === "eggs"
+                            {rateUnavailable && !hasProfileLocation && card.id === "eggs"
                               ? t("Set location in My settings")
                               : t("N/A")}
                           </Text>
@@ -655,7 +627,6 @@ export default function DashboardScreen() {
                 gap: 18,
               }}
             >
-              {showOwnerMitra ? (
               <SectionCard title="Farm Mitra" subtitle="Your farm records and daily flock tools" tone="navy">
                 <View style={{ gap: 12 }}>
                   {/* Billing — separate module */}
@@ -685,150 +656,205 @@ export default function DashboardScreen() {
                     </View>
                   </Pressable>
 
-                  {/* Records summary — separate module */}
-                  <View
-                    style={{
-                      borderRadius: 14,
-                      borderWidth: 1,
-                      borderColor: "#BBF7D0",
-                      backgroundColor: "#F0FDF4",
-                      padding: 12,
-                      gap: 10,
-                    }}
-                  >
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                      <PictureSymbol name="chicken" size={36} />
-                      <View style={{ flex: 1, minWidth: 140 }}>
-                        <Text style={{ color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 13, textTransform: "uppercase" }}>
-                          {t("Records summary")}
-                        </Text>
-                        {farmSummary && farmSummary.farmCount > 0 ? (
-                          <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                            {n(farmSummary.farmCount)} {t("farms")} · {n(farmSummary.shedCount)} {t("sheds")} · {n(farmSummary.liveBirds)}{" "}
-                            {t("live birds")}
-                            {farmSummary.recordDays > 0 ? ` · ${n(farmSummary.recordDays)} ${t("record days")}` : ""}
+                  {isPoultryOwner && !demoMode ? (
+                    <View
+                      style={{
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: "#BBF7D0",
+                        backgroundColor: "#F0FDF4",
+                        padding: 12,
+                        gap: 12,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                        <PictureSymbol name="chicken" size={36} />
+                        <View style={{ flex: 1, minWidth: 140 }}>
+                          <Text
+                            style={{
+                              color: "#14532D",
+                              fontFamily: "Poppins_700Bold",
+                              fontSize: 13,
+                              textTransform: "uppercase",
+                            }}
+                          >
+                            {t("Farm performance")}
                           </Text>
-                        ) : (
-                          <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 11 }}>
-                            {t("Add a farm and sheds to see live flock totals here.")}
+                          <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 11, lineHeight: 16 }}>
+                            {t("Income, expenses, and sales from your Mitra billing.")}
                           </Text>
-                        )}
+                        </View>
+                        <Pressable
+                          accessibilityLabel={t("Open flock records")}
+                          onPress={() => open("/(tabs)/(farm)/records")}
+                          style={{
+                            minHeight: 36,
+                            borderRadius: 10,
+                            borderWidth: 1,
+                            borderColor: "#15803D",
+                            backgroundColor: theme.card,
+                            paddingHorizontal: 12,
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                            {t("Flock records")}
+                          </Text>
+                        </Pressable>
                       </View>
-                      <Pressable
-                        accessibilityLabel={t("Open Farm Mitra")}
-                        onPress={() => open("/(tabs)/(farm)/records")}
-                        style={{
-                          minHeight: 36,
-                          borderRadius: 10,
-                          backgroundColor: "#15803D",
-                          paddingHorizontal: 12,
-                          justifyContent: "center",
-                        }}
-                      >
-                        <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 11 }}>{t("Open")}</Text>
-                      </Pressable>
+                      <OwnerMitraDashboardPanel
+                        error={mitraDashboardQuery.error}
+                        farms={mitraDashboardQuery.data?.farms ?? []}
+                        isError={mitraDashboardQuery.isError}
+                        isLoading={mitraDashboardQuery.isLoading}
+                        recentSales={mitraDashboardQuery.data?.recent_sales ?? []}
+                        totals={mitraDashboardQuery.data?.totals}
+                      />
                     </View>
+                  ) : (
+                    <View
+                      style={{
+                        borderRadius: 14,
+                        borderWidth: 1,
+                        borderColor: "#BBF7D0",
+                        backgroundColor: "#F0FDF4",
+                        padding: 12,
+                        gap: 10,
+                      }}
+                    >
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                        <PictureSymbol name="chicken" size={36} />
+                        <View style={{ flex: 1, minWidth: 140 }}>
+                          <Text style={{ color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 13, textTransform: "uppercase" }}>
+                            {t("Records summary")}
+                          </Text>
+                          {farmSummary && farmSummary.farmCount > 0 ? (
+                            <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                              {n(farmSummary.farmCount)} {t("farms")} · {n(farmSummary.shedCount)} {t("sheds")} · {n(farmSummary.liveBirds)}{" "}
+                              {t("live birds")}
+                              {farmSummary.recordDays > 0 ? ` · ${n(farmSummary.recordDays)} ${t("record days")}` : ""}
+                            </Text>
+                          ) : (
+                            <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 11 }}>
+                              {t("Add a farm and sheds to see live flock totals here.")}
+                            </Text>
+                          )}
+                        </View>
+                        <Pressable
+                          accessibilityLabel={t("Open Farm Mitra")}
+                          onPress={() => open("/(tabs)/(farm)/records")}
+                          style={{
+                            minHeight: 36,
+                            borderRadius: 10,
+                            backgroundColor: "#15803D",
+                            paddingHorizontal: 12,
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 11 }}>{t("Open")}</Text>
+                        </Pressable>
+                      </View>
 
-                    {farms.length ? (
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          flexWrap: "wrap",
-                          alignItems: "flex-start",
-                          marginHorizontal: -5,
-                        }}
-                      >
-                        {farms.map((farm) => {
-                          const farmBirds = farm.sheds.reduce((sum, shed) => {
-                            if (shed.flockBook) return sum + latestFlockSize(shed.flockBook);
-                            return sum + (Number(String(shed.birds).replace(/,/g, "")) || 0);
-                          }, 0);
-                          const farmCols = width >= 560 ? 2 : 1;
-                          return (
-                            <View
-                              key={farm.id}
-                              style={{
-                                width: farmCols === 2 ? "50%" : "100%",
-                                padding: 5,
-                                alignSelf: "flex-start",
-                              }}
-                            >
+                      {farms.length ? (
+                        <View
+                          style={{
+                            flexDirection: "row",
+                            flexWrap: "wrap",
+                            alignItems: "flex-start",
+                            marginHorizontal: -5,
+                          }}
+                        >
+                          {farms.map((farm) => {
+                            const farmBirds = farm.sheds.reduce((sum, shed) => {
+                              if (shed.flockBook) return sum + latestFlockSize(shed.flockBook);
+                              return sum + (Number(String(shed.birds).replace(/,/g, "")) || 0);
+                            }, 0);
+                            const farmCols = width >= 560 ? 2 : 1;
+                            return (
                               <View
+                                key={farm.id}
                                 style={{
-                                  borderRadius: 12,
-                                  borderWidth: 1,
-                                  borderColor: "#BBF7D0",
-                                  backgroundColor: theme.card,
-                                  padding: 12,
-                                  gap: 8,
+                                  width: farmCols === 2 ? "50%" : "100%",
+                                  padding: 5,
+                                  alignSelf: "flex-start",
                                 }}
                               >
-                                <Pressable onPress={() => open("/(tabs)/(farm)/records")}>
-                                  <Text numberOfLines={2} style={{ color: "#0B2A5B", fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                                    {farm.name}
-                                  </Text>
-                                  <Text style={{ marginTop: 2, color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                                    {farm.place || t("Farm")} · {n(farm.sheds.length)} {t("sheds")}
-                                  </Text>
-                                  <Text style={{ marginTop: 2, color: "#15803D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                                    {n(farmBirds)} {t("live birds")}
-                                  </Text>
-                                </Pressable>
+                                <View
+                                  style={{
+                                    borderRadius: 12,
+                                    borderWidth: 1,
+                                    borderColor: "#BBF7D0",
+                                    backgroundColor: theme.card,
+                                    padding: 12,
+                                    gap: 8,
+                                  }}
+                                >
+                                  <Pressable onPress={() => open("/(tabs)/(farm)/records")}>
+                                    <Text numberOfLines={2} style={{ color: "#0B2A5B", fontFamily: "Poppins_700Bold", fontSize: 14 }}>
+                                      {farm.name}
+                                    </Text>
+                                    <Text style={{ marginTop: 2, color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                      {farm.place || t("Farm")} · {n(farm.sheds.length)} {t("sheds")}
+                                    </Text>
+                                    <Text style={{ marginTop: 2, color: "#15803D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                      {n(farmBirds)} {t("live birds")}
+                                    </Text>
+                                  </Pressable>
 
-                                {farm.sheds.length ? (
-                                  <View style={{ gap: 5 }}>
-                                    {farm.sheds.map((shed) => {
-                                      const recordDays = shed.flockBook?.dailyRecords?.length ?? 0;
-                                      const birds = shed.flockBook
-                                        ? latestFlockSize(shed.flockBook)
-                                        : Number(String(shed.birds).replace(/,/g, "")) || 0;
-                                      return (
-                                        <Pressable
-                                          key={shed.id}
-                                          accessibilityLabel={`${t(shed.name)} ${t("record book")}`}
-                                          onPress={() =>
-                                            open(
-                                              `/(tabs)/(farm)/shed-book?farmId=${encodeURIComponent(farm.id)}&shedId=${encodeURIComponent(shed.id)}` as Href,
-                                            )
-                                          }
-                                          style={{
-                                            borderRadius: 10,
-                                            backgroundColor: "#F0FDF4",
-                                            borderWidth: 1,
-                                            borderColor: "#DCFCE7",
-                                            paddingHorizontal: 8,
-                                            paddingVertical: 8,
-                                          }}
-                                        >
-                                          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                            <PictureSymbol name="chicken" size={24} />
-                                            <Text numberOfLines={1} style={{ flex: 1, color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
-                                              {shed.name}
+                                  {farm.sheds.length ? (
+                                    <View style={{ gap: 5 }}>
+                                      {farm.sheds.map((shed) => {
+                                        const recordDays = shed.flockBook?.dailyRecords?.length ?? 0;
+                                        const birds = shed.flockBook
+                                          ? latestFlockSize(shed.flockBook)
+                                          : Number(String(shed.birds).replace(/,/g, "")) || 0;
+                                        return (
+                                          <Pressable
+                                            key={shed.id}
+                                            accessibilityLabel={`${t(shed.name)} ${t("record book")}`}
+                                            onPress={() =>
+                                              open(
+                                                `/(tabs)/(farm)/shed-book?farmId=${encodeURIComponent(farm.id)}&shedId=${encodeURIComponent(shed.id)}` as Href,
+                                              )
+                                            }
+                                            style={{
+                                              borderRadius: 10,
+                                              backgroundColor: "#F0FDF4",
+                                              borderWidth: 1,
+                                              borderColor: "#DCFCE7",
+                                              paddingHorizontal: 8,
+                                              paddingVertical: 8,
+                                            }}
+                                          >
+                                            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                              <PictureSymbol name="chicken" size={24} />
+                                              <Text numberOfLines={1} style={{ flex: 1, color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                                                {shed.name}
+                                              </Text>
+                                              <Ionicons color="#15803D" name="chevron-forward" size={14} />
+                                            </View>
+                                            <Text style={{ marginTop: 4, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 10 }}>
+                                              {n(birds)} {t("birds")} · {n(recordDays)} {t("days")}
                                             </Text>
-                                            <Ionicons color="#15803D" name="chevron-forward" size={14} />
-                                          </View>
-                                          <Text style={{ marginTop: 4, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 10 }}>
-                                            {n(birds)} {t("birds")} · {n(recordDays)} {t("days")}
-                                          </Text>
-                                        </Pressable>
-                                      );
-                                    })}
-                                  </View>
-                                ) : (
-                                  <Text style={{ color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                                    {t("No sheds yet — add a shed in Farm Mitra.")}
-                                  </Text>
-                                )}
+                                          </Pressable>
+                                        );
+                                      })}
+                                    </View>
+                                  ) : (
+                                    <Text style={{ color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                      {t("No sheds yet — add a shed in Farm Mitra.")}
+                                    </Text>
+                                  )}
+                                </View>
                               </View>
-                            </View>
-                          );
-                        })}
-                      </View>
-                    ) : null}
-                  </View>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                    </View>
+                  )}
                 </View>
               </SectionCard>
-              ) : null}
 
               <SectionCard title="Services" subtitle="Now it is easy to find services for your poultry farm" tone="teal">
                 {servicesGrid}

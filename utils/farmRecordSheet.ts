@@ -40,7 +40,7 @@ export type SheetColKey =
   | "pct";
 
 export interface SheetColumn {
-  key: SheetColKey;
+  key: SheetColKey | `type:${string}`;
   label: string;
   /** Relative width for layout */
   width: number;

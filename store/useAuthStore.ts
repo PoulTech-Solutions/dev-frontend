@@ -20,7 +20,7 @@ export interface AuthUser {
   backendRole?: string;
   /** Permission codes from `/me` (e.g. `mitra:read`). */
   permissions?: string[];
-  /** Owner Farm Mitra plan flag (`false` when payment integration gates access). */
+  /** Plan entitlement for Farm Mitra; false blocks owner Mitra APIs. */
   mitraPurchased?: boolean;
   isProfileComplete?: boolean;
   mustVerifyEmail?: boolean;
