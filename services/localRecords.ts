@@ -47,9 +47,13 @@ export interface SavedShed {
   id: string;
   name: string;
   birds: string;
+  /** From API `flock_stats.live_birds` (current flock, not birds_placed). */
+  liveBirds?: number;
   age: string;
   eggs: string;
   mortality: string;
+  /** Mitra list API — record count without loading every daily row. */
+  dailyRecordCount?: number;
   flockBook?: ShedFlockBook;
 }
 
@@ -85,11 +89,12 @@ export function summarizeFarmPortfolio(farms: SavedFarm[]): FarmPortfolioSummary
     shedCount += farm.sheds.length;
     farm.sheds.forEach((shed) => {
       const book = shed.flockBook;
-      if (book) {
+      if (book?.dailyRecords?.length) {
         farmBirds += latestFlockSize(book);
         recordDays += book.dailyRecords.length;
       } else {
-        farmBirds += Number(String(shed.birds).replace(/,/g, "")) || 0;
+        farmBirds += shed.liveBirds ?? (Number(String(shed.birds).replace(/,/g, "")) || 0);
+        recordDays += shed.dailyRecordCount ?? 0;
       }
     });
     liveBirds += farmBirds;

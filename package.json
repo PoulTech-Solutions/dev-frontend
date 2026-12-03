@@ -60,6 +60,7 @@
     "zustand": "^5.0.8"
   },
   "devDependencies": {
+    "@types/react-dom": "~19.1.7",
     "@types/react": "~19.1.10",
     "babel-preset-expo": "~54.0.0",
     "typescript": "~5.9.2"

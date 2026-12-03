@@ -1,17 +1,16 @@
-# Daily local UI: save a file → Metro Fast Refresh. No expo export, no image rebuild.
-# First time: docker compose -f docker-compose.dev.yml up -d --build
-# After that: docker compose -f docker-compose.dev.yml up -d
-# Open http://localhost:8088 (API proxied same-origin). Stop static `web` first if it holds 8088.
-#
-# Rebuild this compose only when package.json / package-lock.json changes.
-# EXPO_PUBLIC_* : recreate the web-dev container (no --build).
+# Daily local UI: save a file → Metro Fast Refresh. No image rebuild.
+#   docker compose -f docker-compose.dev.yml --env-file ../.env up -d
+# Open http://localhost:8088. The static `web` container must stay stopped (it also wants 8088).
+# npm install runs inside web-dev only when the node_modules volume has no expo.
+# EXPO_PUBLIC_* change: recreate web-dev (no --build). Do not bake node_modules into an image.
 #
 # Faster still on Windows: `cd frontend && npm run dev:web` → http://localhost:8081
 services:
   web-dev:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.dev
+    # Official Node image. Do not bake node_modules into an image: exporting that
+    # layer swaps this PC to death. Packages live in the web_dev_node_modules volume.
+    image: node:22-alpine
+    working_dir: /app
     expose:
       - "8081"
     volumes:
@@ -20,6 +19,7 @@ services:
     environment:
       EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_WEB_API_URL:-/api/v1}
       EXPO_PUBLIC_USE_MOCK_AUTH: ${EXPO_PUBLIC_USE_MOCK_AUTH:-false}
+      EXPO_PUBLIC_OTP_ENABLED: ${EXPO_PUBLIC_OTP_ENABLED:-false}
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ${EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID:-}
       EXPO_PUBLIC_GOOGLE_JS_ORIGINS: ${EXPO_PUBLIC_GOOGLE_JS_ORIGINS:-http://localhost:8088,http://127.0.0.1:8088,http://localhost:8081,http://127.0.0.1:8081}
       EXPO_PUBLIC_APP_WEB_ORIGIN: ${EXPO_PUBLIC_APP_WEB_ORIGIN:-http://localhost:8088}
@@ -29,13 +29,13 @@ services:
       CHOKIDAR_USEPOLLING: "true"
       WATCHPACK_POLLING: "true"
       METRO_DOCKER: "1"
-    command: sh -c "if [ ! -d node_modules/expo ]; then npm install; fi; exec npx expo start --web --host lan --port 8081"
+    command: sh -c "if [ ! -d node_modules/expo ]; then npm install; fi; node deploy/poll-touch.js & exec npx expo start --web --host lan --port 8081"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null -T 10 http://127.0.0.1:8081/ || exit 1"]
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:8081/',r=>process.exit(0)).on('error',()=>process.exit(1))\""]
       interval: 15s
       timeout: 15s
-      retries: 20
-      start_period: 180s
+      retries: 30
+      start_period: 300s
     restart: unless-stopped
 
   web-proxy:

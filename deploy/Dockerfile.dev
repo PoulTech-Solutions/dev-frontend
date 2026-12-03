@@ -5,7 +5,9 @@ WORKDIR /app
 ENV CHOKIDAR_USEPOLLING=true
 ENV WATCHPACK_POLLING=true
 COPY package.json package-lock.json* ./
-RUN npm install
+# Install into the image, then keep a copy outside /app. Compose masks
+# /app/node_modules with a volume, and the start command copies this tree in
+# once instead of downloading again.
+RUN npm install && mkdir -p /opt && cp -a node_modules /opt/node_modules
 EXPOSE 8081
-# Expo 54+ only accepts --host lan|tunnel|localhost (not 0.0.0.0); lan binds for Docker nginx upstream.
-CMD ["sh", "-c", "npm install && npx expo start --web --host lan --port 8081"]
+CMD ["sh", "-c", "if [ ! -d node_modules/expo ]; then cp -a /opt/node_modules/. node_modules/; fi; node deploy/poll-touch.js & exec npx expo start --web --host lan --port 8081"]

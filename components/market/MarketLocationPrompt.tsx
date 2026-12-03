@@ -95,16 +95,27 @@ export function MarketLocationPrompt({
   };
 
   const onSelectPincode = (item: GeoPincodeItem) => {
-    setDistrict(item.district);
     setStateName(item.state);
-    if (item.tehsil) setTehsil(item.tehsil);
-    if (!/^[1-9][0-9]{5}$/.test(item.pincode)) {
-      setPin("");
+    setDistrict(item.district);
+    setTehsil(item.tehsil ?? "");
+    setPin(/^[1-9][0-9]{5}$/.test(item.pincode) ? item.pincode : "");
+    setNote("");
+  };
+
+  const saveSelection = () => {
+    if (!stateName.trim() || !district.trim() || !/^[1-9][0-9]{5}$/.test(pin.trim())) {
+      setNote(t("Pick a 6-digit pincode from the list."));
       return;
     }
     setBusy(true);
     setNote("");
-    void saveGeo(item)
+    void saveGeo({
+      pincode: pin.trim(),
+      state: stateName.trim(),
+      district: district.trim(),
+      tehsil: tehsil.trim() || null,
+      label: `${pin.trim()} · ${district.trim()}`,
+    })
       .catch((error) => {
         setNote(formatApiUserMessage(error, t, { fallback: t("Could not save pincode. Pick a pincode from the list.") }));
       })
@@ -204,6 +215,24 @@ export function MarketLocationPrompt({
             state={stateName}
             tehsil={tehsil}
           />
+          <Pressable
+            accessibilityLabel={t("Save location")}
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={saveSelection}
+            style={{
+              alignSelf: "flex-start",
+              borderRadius: 10,
+              backgroundColor: "#92400E",
+              opacity: busy ? 0.7 : 1,
+              paddingHorizontal: 16,
+              paddingVertical: 10,
+            }}
+          >
+            <Text style={{ color: "#fff", fontFamily: "Poppins_700Bold", fontSize: 12, textTransform: "uppercase" }}>
+              {t("Save location")}
+            </Text>
+          </Pressable>
         </>
       )}
 

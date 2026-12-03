@@ -37,6 +37,22 @@ export async function listInternalUsers(params?: {
   return data;
 }
 
+export type InternalUserCreateStart =
+  | AdminUserItem
+  | {
+      otp_required?: boolean;
+      otp_session_id: string;
+      purpose: string;
+      expires_in?: number;
+      resend_after?: number;
+      masked_destination?: string;
+      hint?: string;
+    };
+
+export function isAdminUserItem(value: InternalUserCreateStart): value is AdminUserItem {
+  return typeof value === "object" && value !== null && "user_id" in value;
+}
+
 export async function startInternalUser(body: {
   email: string;
   password: string;
@@ -44,15 +60,8 @@ export async function startInternalUser(body: {
   last_name: string;
   phone: string;
   role: InternalRole;
-}): Promise<{
-  otp_session_id: string;
-  purpose: string;
-  expires_in?: number;
-  resend_after?: number;
-  masked_destination?: string;
-  hint?: string;
-}> {
-  const { data } = await api.post("/admin/users", body);
+}): Promise<InternalUserCreateStart> {
+  const { data } = await api.post<InternalUserCreateStart>("/admin/users", body);
   return data;
 }
 

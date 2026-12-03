@@ -4,6 +4,8 @@ import {
   confirmAccountRestore,
   forgotPassword,
   googleLogin,
+  isSignupComplete,
+  isTokenPayload,
   loginChallenge,
   requestAccountRestore,
   resendOtpChallenge,
@@ -15,6 +17,7 @@ import {
   verifyOtp,
   verifySignupEmail,
 } from "../services/authService";
+import { isOtpEnabled } from "../utils/apiConfig";
 import type { AuthUser } from "../store/useAuthStore";
 import { isMockAuthEnabled as resolveMockAuthEnabled } from "../utils/apiConfig";
 import { formatApiUserMessage, parseApiError } from "../utils/apiErrors";
@@ -89,7 +92,7 @@ function toVerifyOtpResult(result: {
   };
 }
 
-/** Step 1: password check → email OTP challenge. */
+/** Step 1: password check → email OTP challenge or immediate tokens when OTP is off. */
 export function useLoginChallenge() {
   return useMutation({
     mutationFn: async ({
@@ -99,6 +102,13 @@ export function useLoginChallenge() {
       confirm_device_switch,
     }: LoginCredentials) => {
       if (isMockAuthEnabled) {
+        if (!isOtpEnabled()) {
+          return {
+            access_token: "mock-token",
+            role: "user",
+            session_id: "mock-session",
+          };
+        }
         return { otp_session_id: "mock", masked_destination: email, purpose: "login" };
       }
       return loginChallenge(email, password, {
@@ -163,9 +173,12 @@ export function useLogin() {
         };
       }
       const challenge = await loginChallenge(email, password);
-      throw new Error(
-        `OTP required for ${challenge.masked_destination ?? "your email"}. Enter the code sent to your inbox.`,
-      );
+      if ("otp_session_id" in challenge) {
+        throw new Error(
+          `OTP required for ${challenge.masked_destination ?? "your email"}. Enter the code sent to your inbox.`,
+        );
+      }
+      throw new Error("Unexpected login response.");
     },
   });
 }
@@ -238,8 +251,9 @@ export function useForgotPassword() {
 export function useResetPassword() {
   return useMutation({
     mutationFn: async (body: {
-      otp_session_id: string;
-      otp: string;
+      otp_session_id?: string;
+      otp?: string;
+      email?: string;
       password: string;
       confirm_password: string;
     }) => {
@@ -258,6 +272,12 @@ export function useRequestAccountRestore() {
   return useMutation({
     mutationFn: async (email: string) => {
       if (isMockAuthEnabled) {
+        if (!isOtpEnabled()) {
+          return {
+            message: "Demo mode: account restored.",
+            access_token: "mock-restore-token",
+          };
+        }
         return {
           message: "Demo mode: enter 123456 to reactivate.",
           otp_session_id: "mock-restore",
@@ -289,6 +309,9 @@ export function useSignup() {
   return useMutation({
     mutationFn: async (body: Parameters<typeof signup>[0]) => {
       if (isMockAuthEnabled) {
+        if (!isOtpEnabled()) {
+          return { otp_required: false as const, message: "Account created (demo)." };
+        }
         return {
           otp_session_id: "mock-signup",
           purpose: "signup",
@@ -300,6 +323,8 @@ export function useSignup() {
     },
   });
 }
+
+export { isSignupComplete, isTokenPayload, isOtpEnabled };
 
 export function useVerifySignupEmail() {
   return useMutation({

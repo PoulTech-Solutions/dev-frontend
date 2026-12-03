@@ -3,6 +3,11 @@ node_modules
 dist
 web-build
 .git
+.github
+.cursor
+docs
+android
+ios
 *.md
 .env*
 .DS_Store

@@ -31,7 +31,6 @@ function CheckoutPortal({ children, visible }: { children: ReactNode; visible: b
     const { createPortal } = require("react-dom") as typeof import("react-dom");
     return createPortal(
       <View
-        // @ts-expect-error RN web accepts fixed
         style={{
           position: "fixed",
           top: 0,

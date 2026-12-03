@@ -1,13 +1,12 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
-import type { ReactNode } from "react";
+import { useMemo } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import {
   FARM_TYPE_LABELS,
-  moneyNumber,
   type MitraDashboardFarmCard,
-  type MitraDashboardRecentSale,
+  type MitraDashboardShedCard,
   type MitraDashboardTotals,
 } from "../../services/mitraService";
 import { getApiErrorMessage } from "../../utils/apiErrors";
@@ -18,206 +17,284 @@ const MEDIUM = "Poppins_500Medium";
 const SEMIBOLD = "Poppins_600SemiBold";
 const BOLD = "Poppins_700Bold";
 
-const FARM_TILE_BASIS = 152;
+type FarmShedGroup = {
+  farmId: string;
+  farmName: string;
+  place: string | null;
+  sheds: MitraDashboardShedCard[];
+};
 
-function formatInr(amount: number, language: string) {
-  return `₹${amount.toLocaleString(`${language}-IN`, {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  })}`;
+function StatLine({ label, value }: { label: string; value: string }) {
+  const { colors } = useAppTheme();
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
+      <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11 }}>{label}</Text>
+      <Text style={{ color: colors.ink, fontFamily: SEMIBOLD, fontSize: 11, textAlign: "right", flexShrink: 1 }}>
+        {value}
+      </Text>
+    </View>
+  );
 }
 
-function OwnerMetricCard({
-  label,
-  value,
-  icon,
-  color,
-  background,
-}: {
-  label: string;
-  value: string;
-  icon: keyof typeof Ionicons.glyphMap;
-  color: string;
-  background: string;
-}) {
+function ShedSummaryCard({ shed }: { shed: MitraDashboardShedCard }) {
+  const router = useRouter();
   const { colors } = useAppTheme();
-  const { t } = useLanguage();
+  const { t, n } = useLanguage();
+  const breedKey = FARM_TYPE_LABELS[shed.breed as keyof typeof FARM_TYPE_LABELS] ?? shed.breed;
+  const age =
+    shed.current_age_days != null && shed.current_age_days >= 0
+      ? `${n(String(shed.current_age_days))} ${t("days")}`
+      : "—";
+  const openDetails = () => {
+    router.push(
+      `/(tabs)/(farm)/shed-book?farmId=${encodeURIComponent(shed.farm_id)}&shedId=${encodeURIComponent(shed.unit_id)}` as Href,
+    );
+  };
+
   return (
     <View
       style={{
         flexGrow: 1,
-        flexBasis: 145,
-        minHeight: 112,
-        justifyContent: "space-between",
+        flexBasis: 200,
+        maxWidth: 320,
+        minWidth: 180,
         borderWidth: 1,
         borderColor: colors.line,
-        borderRadius: 18,
+        borderRadius: 14,
         backgroundColor: colors.card,
-        padding: 14,
+        padding: 12,
+        gap: 8,
       }}
     >
-      <View
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View
+          style={{
+            width: 32,
+            height: 32,
+            alignItems: "center",
+            justifyContent: "center",
+            borderRadius: 10,
+            backgroundColor: "#E0F2FE",
+          }}
+        >
+          <Ionicons color="#0369A1" name="home-outline" size={16} />
+        </View>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.primary, fontFamily: BOLD, fontSize: 14 }}>
+          {shed.shed_name}
+        </Text>
+      </View>
+
+      <View style={{ gap: 5 }}>
+        <StatLine label={t("Breed")} value={t(breedKey)} />
+        <StatLine label={t("Flock size")} value={n(String(shed.flock_size))} />
+        <StatLine label={t("Cumulative Mortality")} value={n(String(shed.cumulative_mortality))} />
+        <StatLine label={t("Current Age")} value={age} />
+        <StatLine
+          label={t("Current Prodn")}
+          value={shed.current_production > 0 ? `${n(String(shed.current_production))} ${t("eggs")}` : "—"}
+        />
+      </View>
+
+      <Pressable
+        accessibilityLabel={`${t("Details")} ${shed.shed_name}`}
+        accessibilityRole="button"
+        className="cursor-pointer"
+        onPress={openDetails}
         style={{
-          width: 34,
-          height: 34,
+          marginTop: 2,
+          alignSelf: "flex-end",
+          minHeight: 34,
+          paddingHorizontal: 12,
+          borderRadius: 10,
+          backgroundColor: "#15803D",
           alignItems: "center",
           justifyContent: "center",
-          borderRadius: 11,
-          backgroundColor: background,
         }}
       >
-        <Ionicons color={color} name={icon} size={18} />
-      </View>
-      <View>
-        <Text style={{ color: colors.primary, fontFamily: BOLD, fontSize: 20 }}>{value}</Text>
-        <Text style={{ marginTop: 1, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{t(label)}</Text>
+        <Text style={{ color: "#FFFFFF", fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Details")}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function FarmGroupBlock({ group }: { group: FarmShedGroup }) {
+  const router = useRouter();
+  const { colors, isDark } = useAppTheme();
+  const { t, n } = useLanguage();
+
+  return (
+    <View
+      style={{
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: isDark ? colors.line : "#BBF7D0",
+        backgroundColor: isDark ? colors.cardSoft : "#F7FEF9",
+        overflow: "hidden",
+      }}
+    >
+      <Pressable
+        accessibilityLabel={`${t("Open farm")} ${group.farmName}`}
+        accessibilityRole="button"
+        className="cursor-pointer"
+        onPress={() =>
+          router.push(`/(tabs)/(farm)/records?farmId=${encodeURIComponent(group.farmId)}` as Href)
+        }
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 10,
+          paddingHorizontal: 12,
+          paddingVertical: 10,
+          backgroundColor: isDark ? "#14532D" : "#166534",
+        }}
+      >
+        <View
+          style={{
+            width: 34,
+            height: 34,
+            borderRadius: 11,
+            backgroundColor: "rgba(255,255,255,0.18)",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <Ionicons color="#FFFFFF" name="business-outline" size={18} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ color: "rgba(255,255,255,0.85)", fontFamily: MEDIUM, fontSize: 10 }}>
+            {t("Farm")}
+          </Text>
+          <Text numberOfLines={1} style={{ color: "#FFFFFF", fontFamily: BOLD, fontSize: 16 }}>
+            {group.farmName}
+          </Text>
+          <Text numberOfLines={1} style={{ marginTop: 1, color: "rgba(255,255,255,0.8)", fontFamily: REGULAR, fontSize: 11 }}>
+            {n(String(group.sheds.length))} {t("Sheds")}
+            {group.place ? ` · ${group.place}` : ""}
+          </Text>
+        </View>
+        <Ionicons color="rgba(255,255,255,0.85)" name="chevron-forward" size={18} />
+      </Pressable>
+
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, padding: 10 }}>
+        {group.sheds.map((shed) => (
+          <ShedSummaryCard key={shed.unit_id} shed={shed} />
+        ))}
       </View>
     </View>
   );
 }
 
-function FarmTileShell({
-  onPress,
-  accessibilityLabel,
-  children,
-}: {
-  onPress: () => void;
-  accessibilityLabel: string;
-  children: ReactNode;
-}) {
-  const { colors } = useAppTheme();
+function AddFarmTile({ onPress }: { onPress: () => void }) {
+  const { t } = useLanguage();
   return (
     <Pressable
-      accessibilityLabel={accessibilityLabel}
+      accessibilityLabel={t("Add a farm")}
       accessibilityRole="button"
       className="cursor-pointer"
       onPress={onPress}
       style={{
         flexGrow: 1,
-        flexBasis: FARM_TILE_BASIS,
+        flexBasis: 160,
         maxWidth: 220,
-        minHeight: 128,
-        justifyContent: "space-between",
+        minHeight: 100,
         borderWidth: 1.5,
-        borderColor: colors.line,
+        borderColor: "#86EFAC",
+        borderStyle: "dashed",
         borderRadius: 16,
-        backgroundColor: colors.card,
-        padding: 12,
-        gap: 10,
+        backgroundColor: "#F0FDF4",
+        padding: 14,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: 8,
       }}
     >
-      {children}
+      <View
+        style={{
+          width: 36,
+          height: 36,
+          borderRadius: 12,
+          backgroundColor: "#DCFCE7",
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <Ionicons color="#15803D" name="add" size={22} />
+      </View>
+      <Text style={{ color: "#14532D", fontFamily: SEMIBOLD, fontSize: 13 }}>{t("Add farm")}</Text>
     </Pressable>
   );
 }
 
-function OwnerFarmCard({ farm, onPress }: { farm: MitraDashboardFarmCard; onPress: () => void }) {
-  const { colors } = useAppTheme();
-  const { t, language } = useLanguage();
-  const location = [farm.district, farm.state].filter(Boolean).join(", ") || t("Farm");
-  const income = moneyNumber(farm.income_inr);
-  const typeKey = FARM_TYPE_LABELS[farm.farm_type as keyof typeof FARM_TYPE_LABELS] ?? farm.farm_type;
-
-  return (
-    <FarmTileShell
-      accessibilityLabel={`${t("Open billing for")} ${farm.unit_name}`}
-      onPress={onPress}
-    >
-      <View
-        style={{
-          width: 34,
-          height: 34,
-          alignItems: "center",
-          justifyContent: "center",
-          borderRadius: 11,
-          backgroundColor: "#E0F2FE",
-        }}
-      >
-        <Ionicons color="#0369A1" name="business-outline" size={18} />
-      </View>
-      <View style={{ gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 13 }}>
-          {farm.unit_name}
-        </Text>
-        <Text numberOfLines={2} style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10, lineHeight: 14 }}>
-          {location}
-        </Text>
-        <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-          {t(typeKey)} · {farm.sale_count} {t("sales")}
-        </Text>
-      </View>
-      <View>
-        <Text style={{ color: colors.accent, fontFamily: BOLD, fontSize: 16 }}>{formatInr(income, language)}</Text>
-        <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{t("Income")}</Text>
-      </View>
-    </FarmTileShell>
-  );
-}
-
-function RecentSaleRow({ sale }: { sale: MitraDashboardRecentSale }) {
-  const { colors } = useAppTheme();
-  const { t, language } = useLanguage();
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        borderTopWidth: 1,
-        borderTopColor: colors.line,
-        paddingVertical: 10,
-        gap: 8,
-      }}
-    >
-      <View style={{ flex: 1.2, minWidth: 0 }}>
-        <Text numberOfLines={1} style={{ color: colors.ink, fontFamily: MEDIUM, fontSize: 11 }}>
-          {sale.item}
-        </Text>
-        <Text numberOfLines={1} style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-          {sale.buyer} · {sale.unit_name}
-        </Text>
-        <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 9 }}>
-          {sale.invoice_no} · {sale.sale_date}
-        </Text>
-      </View>
-      <Text style={{ flex: 0.7, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-        {String(sale.quantity)} {sale.qty_unit}
-      </Text>
-      <View style={{ flex: 0.9, alignItems: "flex-end" }}>
-        <Text style={{ color: colors.ink, fontFamily: SEMIBOLD, fontSize: 11 }}>
-          {formatInr(moneyNumber(sale.amount_inr), language)}
-        </Text>
-        {moneyNumber(sale.balance_inr) > 0 ? (
-          <Text style={{ marginTop: 2, color: "#B45309", fontFamily: REGULAR, fontSize: 9 }}>
-            {t("To receive")}: {formatInr(moneyNumber(sale.balance_inr), language)}
-          </Text>
-        ) : null}
-      </View>
-    </View>
-  );
+function groupShedsByFarm(shedList: MitraDashboardShedCard[]): FarmShedGroup[] {
+  const order: string[] = [];
+  const map = new Map<string, FarmShedGroup>();
+  for (const shed of shedList) {
+    let group = map.get(shed.farm_id);
+    if (!group) {
+      group = {
+        farmId: shed.farm_id,
+        farmName: shed.farm_name,
+        place: shed.place ?? null,
+        sheds: [],
+      };
+      map.set(shed.farm_id, group);
+      order.push(shed.farm_id);
+    }
+    group.sheds.push(shed);
+  }
+  return order.map((id) => map.get(id)!);
 }
 
 export function OwnerMitraDashboardPanel({
   totals,
   farms,
-  recentSales,
+  sheds = [],
   isLoading,
   isError,
   error,
 }: {
   totals: MitraDashboardTotals | undefined;
   farms: MitraDashboardFarmCard[];
-  recentSales: MitraDashboardRecentSale[];
+  sheds?: MitraDashboardShedCard[];
+  recentSales?: unknown;
   isLoading: boolean;
   isError: boolean;
   error: unknown;
 }) {
   const router = useRouter();
   const { colors } = useAppTheme();
-  const { t, n, language } = useLanguage();
+  const { t, n } = useLanguage();
 
-  const openBilling = (unitId: string) => {
-    router.push(`/(tabs)/(farm)/billing?unitId=${encodeURIComponent(unitId)}` as Href);
+  const openAddFarm = () => {
+    router.push("/(tabs)/(farm)/records?addFarm=1" as Href);
   };
+
+  const shedList = useMemo(() => {
+    if (sheds.length) return sheds;
+    return farms.flatMap((farm) =>
+      farm.primary_unit_id || farm.unit_id
+        ? [
+            {
+              farm_id: farm.farm_id,
+              farm_name: farm.farm_name,
+              unit_id: (farm.primary_unit_id || farm.unit_id) as string,
+              shed_name: "Shed 1",
+              breed: farm.farm_type || "layer",
+              flock_size: 0,
+              cumulative_mortality: 0,
+              current_age_days: null,
+              current_production: 0,
+              hatch_date: null,
+              chicks_received: null,
+              place: [farm.district, farm.state].filter(Boolean).join(", ") || null,
+              record_days: 0,
+            } satisfies MitraDashboardShedCard,
+          ]
+        : [],
+    );
+  }, [sheds, farms]);
+
+  const farmGroups = useMemo(() => groupShedsByFarm(shedList), [shedList]);
 
   if (isLoading && !totals) {
     return (
@@ -250,108 +327,48 @@ export function OwnerMitraDashboardPanel({
     );
   }
 
-  if (!totals) {
-    return (
-      <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
-        {t("Add a farm unit in Farm Mitra to see totals here.")}
-      </Text>
-    );
-  }
-
-  const metricValue = (amount: number | string) => formatInr(moneyNumber(amount), language);
-
   return (
-    <View style={{ gap: 14 }}>
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-        <OwnerMetricCard
-          label="Income"
-          value={metricValue(totals.income_inr)}
-          icon="cash-outline"
-          color="#15803D"
-          background="#DCFCE7"
-        />
-        <OwnerMetricCard
-          label="Expenses"
-          value={metricValue(totals.expenses_inr)}
-          icon="wallet-outline"
-          color="#1D4ED8"
-          background="#DBEAFE"
-        />
-        <OwnerMetricCard
-          label="Profit"
-          value={metricValue(totals.profit_inr)}
-          icon="trending-up-outline"
-          color="#B45309"
-          background="#FEF3C7"
-        />
-        <OwnerMetricCard
-          label="To receive"
-          value={metricValue(totals.to_receive_inr)}
-          icon="arrow-down-circle-outline"
-          color="#0369A1"
-          background="#E0F2FE"
-        />
-        <OwnerMetricCard
-          label="To pay"
-          value={metricValue(totals.to_pay_inr)}
-          icon="arrow-up-circle-outline"
-          color="#B91C1C"
-          background="#FEE2E2"
-        />
-        <OwnerMetricCard
-          label="farms"
-          value={n(String(totals.farm_count))}
-          icon="business-outline"
-          color="#6B21A8"
-          background="#F3E8FF"
-        />
+    <View style={{ gap: 12 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={{ color: colors.primary, fontFamily: BOLD, fontSize: 15 }}>{t("Farm Mitra")}</Text>
+          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: MEDIUM, fontSize: 11 }}>
+            {n(String(totals?.farm_count ?? farmGroups.length))} {t("farms")} · {n(String(shedList.length))}{" "}
+            {t("Sheds")}
+          </Text>
+        </View>
+        <Pressable
+          accessibilityLabel={t("Add a farm")}
+          onPress={openAddFarm}
+          style={{
+            minHeight: 36,
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            borderRadius: 10,
+            backgroundColor: "#15803D",
+            paddingHorizontal: 12,
+          }}
+        >
+          <Ionicons color="#FFFFFF" name="add" size={16} />
+          <Text style={{ color: "#FFFFFF", fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Add farm")}</Text>
+        </Pressable>
       </View>
 
-      {farms.length ? (
+      {!farmGroups.length ? (
         <View style={{ gap: 10 }}>
           <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
-            {t("Tap a farm card to open billing for that unit.")}
+            {t("Add a farm to see your portfolio here.")}
           </Text>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-            {farms.map((farm) => (
-              <OwnerFarmCard key={farm.unit_id} farm={farm} onPress={() => openBilling(farm.unit_id)} />
-            ))}
-          </View>
+          <AddFarmTile onPress={openAddFarm} />
         </View>
       ) : (
-        <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
-          {t("No farm units yet — add one in Farm Mitra.")}
-        </Text>
+        <View style={{ gap: 12 }}>
+          {farmGroups.map((group) => (
+            <FarmGroupBlock key={group.farmId} group={group} />
+          ))}
+        </View>
       )}
-
-      <View
-        style={{
-          borderRadius: 14,
-          borderWidth: 1,
-          borderColor: colors.line,
-          backgroundColor: colors.card,
-          paddingHorizontal: 14,
-          paddingVertical: 12,
-        }}
-      >
-        <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 13, marginBottom: 8 }}>{t("Recent sales")}</Text>
-        {recentSales.length ? (
-          <>
-            <View style={{ flexDirection: "row", paddingBottom: 6 }}>
-              <Text style={{ flex: 1.2, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9 }}>{t("PRODUCT")}</Text>
-              <Text style={{ flex: 0.7, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9 }}>{t("SOLD")}</Text>
-              <Text style={{ flex: 0.9, color: colors.muted, fontFamily: SEMIBOLD, fontSize: 9, textAlign: "right" }}>
-                {t("TOTAL")}
-              </Text>
-            </View>
-            {recentSales.slice(0, 3).map((sale) => (
-              <RecentSaleRow key={sale.id} sale={sale} />
-            ))}
-          </>
-        ) : (
-          <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11 }}>{t("No sales in this period.")}</Text>
-        )}
-      </View>
     </View>
   );
 }

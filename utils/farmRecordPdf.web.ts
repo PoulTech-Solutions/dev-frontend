@@ -189,6 +189,22 @@ export async function generateFarmRecordPdf(input: {
   return pdf.output("datauristring");
 }
 
+export type FarmRecordShareResult = {
+  /** `file` = PDF attached via share sheet; `download` = PDF saved, WhatsApp opened with text only. */
+  mode: "file" | "download";
+};
+
+function dataUriToFile(dataUri: string, filename: string): File {
+  const comma = dataUri.indexOf(",");
+  const header = comma >= 0 ? dataUri.slice(0, comma) : "";
+  const data = comma >= 0 ? dataUri.slice(comma + 1) : dataUri;
+  const mime = /data:([^;]+)/.exec(header)?.[1] || "application/pdf";
+  const raw = header.includes(";base64") ? atob(data) : decodeURIComponent(data);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  return new File([bytes], filename, { type: mime });
+}
+
 export async function shareFarmRecordPdf(uri: string, _title: string): Promise<void> {
   const link = document.createElement("a");
   link.href = uri;
@@ -196,8 +212,49 @@ export async function shareFarmRecordPdf(uri: string, _title: string): Promise<v
   link.click();
 }
 
-export async function shareFarmRecordOnWhatsApp(uri: string, message: string): Promise<void> {
+/**
+ * Web WhatsApp (`wa.me`) cannot attach files — only text.
+ * Prefer the browser share sheet with the PDF when the device supports it
+ * (typical on Android Chrome / iOS Safari). Otherwise download the PDF and
+ * open WhatsApp with the caption so the user can attach the file.
+ */
+export async function shareFarmRecordOnWhatsApp(
+  uri: string,
+  message: string,
+): Promise<FarmRecordShareResult> {
+  const filename = "farm-mitra-shed-record.pdf";
+  let file: File | null = null;
+  try {
+    file = dataUriToFile(uri, filename);
+  } catch {
+    file = null;
+  }
+
+  if (
+    file &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [file] })
+  ) {
+    try {
+      await navigator.share({
+        title: "Farm Mitra record",
+        text: message,
+        files: [file],
+      });
+      return { mode: "file" };
+    } catch (error) {
+      // User cancelled the sheet — do not fall through to WhatsApp text.
+      if (error instanceof Error && error.name === "AbortError") {
+        return { mode: "file" };
+      }
+    }
+  }
+
   await shareFarmRecordPdf(uri, "Farm Mitra record");
-  const encoded = encodeURIComponent(`${message}\n\nPDF downloaded — attach it in WhatsApp.`);
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  const encoded = encodeURIComponent(message);
   window.open(`https://wa.me/?text=${encoded}`, "_blank", "noopener,noreferrer");
+  return { mode: "download" };
 }

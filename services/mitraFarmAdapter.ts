@@ -19,16 +19,21 @@ import {
 } from "../utils/farmRecordTypes";
 import type { FarmPortfolioSummary, SavedFarm, SavedShed } from "./localRecords";
 import {
-  createFarmUnit,
+  addMitraShed,
+  createMitraFarm,
   deleteDailyRecord,
+  deleteMitraFarm,
   getFarmUnit,
+  getMitraFarm,
   listAllDailyRecords,
-  listFarmUnits,
+  listMitraFarms,
   type FarmUnit,
   type FarmUnitCreateRequest,
   type FarmUnitType,
   type HatcheryBatch,
   type MitraDailyRecord,
+  type MitraFarm,
+  type ShedCreateRequest,
   updateDailyRecord,
   updateFarmUnit,
   upsertDailyRecord,
@@ -174,22 +179,47 @@ export function unitToFlockBook(unit: FarmUnit, daily: MitraDailyRecord[]): Shed
   });
 }
 
-export function unitToSavedFarm(unit: FarmUnit, daily: MitraDailyRecord[] = []): SavedFarm {
+export function unitToSavedShed(unit: FarmUnit, daily: MitraDailyRecord[] = []): SavedShed {
   const book = unitToFlockBook(unit, daily);
   const birds = String(unit.birds_placed ?? book.henHoused ?? 0);
-  const shed: SavedShed = {
+  return {
     id: unit.id,
-    name: unit.farm_type,
+    name: unit.name,
     birds,
     age: book.hatchDate,
     eggs: String(book.dailyRecords.reduce((sum, row) => sum + (row.eggNumbers ?? 0), 0) || ""),
     mortality: "",
     flockBook: book,
   };
+}
+
+function placeFromFarm(farm: MitraFarm): string {
+  return [farm.village_city, farm.district, farm.state].filter(Boolean).join(", ") || farm.district;
+}
+
+export function mitraFarmToSavedFarm(
+  farm: MitraFarm,
+  dailyByUnit?: Map<string, MitraDailyRecord[]>,
+): SavedFarm {
+  const sheds = farm.sheds.map((unit) => unitToSavedShed(unit, dailyByUnit?.get(unit.id) ?? []));
   return {
-    id: unit.id,
+    id: farm.id,
     userId: "",
-    name: unit.name,
+    name: farm.name,
+    place: placeFromFarm(farm),
+    source: "user",
+    farmType: farm.sheds[0]?.farm_type,
+    sheds,
+  };
+}
+
+/** @deprecated Prefer mitraFarmToSavedFarm — kept for single-unit helpers. */
+export function unitToSavedFarm(unit: FarmUnit, daily: MitraDailyRecord[] = []): SavedFarm {
+  const shed = unitToSavedShed(unit, daily);
+  return {
+    id: unit.farm_id || unit.id,
+    userId: "",
+    name: unit.name.startsWith("Shed ") ? placeFromUnit(unit) : unit.name,
     place: placeFromUnit(unit),
     source: "user",
     farmType: unit.farm_type,
@@ -202,6 +232,7 @@ export function summarizeUnitsAsPortfolio(units: FarmUnit[], books?: Map<string,
   let recordDays = 0;
   let topFarmName: string | null = null;
   let topBirds = -1;
+  const farmIds = new Set(units.map((u) => u.farm_id || u.id));
 
   units.forEach((unit) => {
     const book = books?.get(unit.id);
@@ -223,7 +254,7 @@ export function summarizeUnitsAsPortfolio(units: FarmUnit[], books?: Map<string,
   });
 
   return {
-    farmCount: units.length,
+    farmCount: farmIds.size,
     shedCount: units.length,
     liveBirds,
     recordDays,
@@ -231,84 +262,96 @@ export function summarizeUnitsAsPortfolio(units: FarmUnit[], books?: Map<string,
   };
 }
 
-export type MitraFarmsLoaded = {
-  farms: SavedFarm[];
-  total: number;
-  maxUnits: number;
-};
-
-export async function loadMitraFarmsWithMeta(): Promise<MitraFarmsLoaded> {
-  const listed = await listFarmUnits();
-  return {
-    farms: listed.items.map((unit) => unitToSavedFarm(unit)),
-    total: listed.total,
-    maxUnits: listed.max_units,
-  };
-}
-
 export async function loadMitraFarms(): Promise<SavedFarm[]> {
-  const { farms } = await loadMitraFarmsWithMeta();
-  return farms;
+  const listed = await listMitraFarms();
+  return listed.items.map((farm) => mitraFarmToSavedFarm(farm));
 }
 
 export async function loadMitraFarmShed(
   unitId: string,
 ): Promise<{ farm: SavedFarm; shed: SavedShed; unit: FarmUnit } | null> {
   const [unit, daily] = await Promise.all([getFarmUnit(unitId), listAllDailyRecords(unitId)]);
-  const farm = unitToSavedFarm(unit, daily);
-  const shed = farm.sheds[0];
-  if (!shed) return null;
-  return { farm, shed, unit };
+  const mitraFarm = await getMitraFarm(unit.farm_id);
+  const farm = mitraFarmToSavedFarm(mitraFarm, new Map([[unit.id, daily]]));
+  const shed = farm.sheds.find((s) => s.id === unit.id) ?? unitToSavedShed(unit, daily);
+  // Prefer full flock book on the matching shed; farmType follows this shed.
+  const shedWithBook = { ...shed, flockBook: unitToFlockBook(unit, daily) };
+  return {
+    farm: {
+      ...farm,
+      farmType: unit.farm_type,
+      sheds: farm.sheds.map((s) => (s.id === unit.id ? shedWithBook : s)),
+    },
+    shed: shedWithBook,
+    unit,
+  };
 }
 
 export async function createMitraFarmUnit(input: {
   name: string;
   place?: string;
-  farm_type: FarmUnitType;
+  farm_type?: FarmUnitType;
   contact_phone: string;
   state: string;
   district: string;
-  tehsil?: string;
   village_city?: string;
   pincode?: string;
-  address_line1?: string;
   birds_placed?: number;
   hatch_date?: string;
   proprietor?: string;
 }): Promise<SavedFarm> {
-  if (!input.farm_type) {
-    throw new Error("Farm type is required");
-  }
   const body: FarmUnitCreateRequest = {
     name: input.name.trim(),
-    farm_type: input.farm_type,
+    farm_type: input.farm_type ?? "layer",
     contact_phone: input.contact_phone.trim(),
     state: input.state.trim(),
     district: input.district.trim(),
-    tehsil: input.tehsil?.trim() || null,
     village_city: input.village_city?.trim() || input.place?.trim() || null,
     pincode: input.pincode?.trim() || null,
-    address_line1: input.address_line1?.trim() || null,
     birds_placed: input.birds_placed ?? null,
     hatch_date: input.hatch_date || null,
     proprietor: input.proprietor?.trim() || null,
   };
-  const unit = await createFarmUnit(body);
-  return unitToSavedFarm(unit);
+  const farm = await createMitraFarm(body);
+  return mitraFarmToSavedFarm(farm);
+}
+
+export async function addMitraShedToFarm(
+  farmId: string,
+  input: {
+    farm_type?: FarmUnitType;
+    birds_placed?: number;
+    hatch_date?: string;
+    proprietor?: string;
+  },
+): Promise<SavedFarm> {
+  const body: ShedCreateRequest = {
+    farm_type: input.farm_type ?? "layer",
+    birds_placed: input.birds_placed ?? null,
+    hatch_date: input.hatch_date || null,
+    proprietor: input.proprietor?.trim() || null,
+  };
+  await addMitraShed(farmId, body);
+  const farm = await getMitraFarm(farmId);
+  return mitraFarmToSavedFarm(farm);
+}
+
+export async function deleteMitraFarmById(farmId: string): Promise<void> {
+  await deleteMitraFarm(farmId);
 }
 
 export async function saveMitraFlockSetup(
   unitId: string,
   book: ShedFlockBook,
 ): Promise<{ farm: SavedFarm; shed: SavedShed }> {
-  const unit = await updateFarmUnit(unitId, {
+  await updateFarmUnit(unitId, {
     hatch_date: book.hatchDate,
     birds_placed: book.chicksReceived || book.henHoused || 0,
     proprietor: book.proprietor || null,
   });
-  const daily = await listAllDailyRecords(unitId);
-  const farm = unitToSavedFarm(unit, daily);
-  return { farm, shed: farm.sheds[0] };
+  const loaded = await loadMitraFarmShed(unitId);
+  if (!loaded) throw new Error("Unit not found after setup save");
+  return { farm: loaded.farm, shed: loaded.shed };
 }
 
 export async function saveMitraDailyEntry(

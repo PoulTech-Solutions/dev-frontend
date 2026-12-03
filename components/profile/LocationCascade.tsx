@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { isMockAuthEnabled } from "../../hooks/useAuth";
@@ -38,8 +38,8 @@ const DEMO_PINS: GeoPincodeItem[] = [
 
 function filterOptions(options: string[], query: string): string[] {
   const needle = query.trim().toLowerCase();
-  if (!needle) return options.slice(0, 40);
-  return options.filter((name) => name.toLowerCase().includes(needle)).slice(0, 40);
+  if (!needle) return options.slice(0, 80);
+  return options.filter((name) => name.toLowerCase().includes(needle)).slice(0, 80);
 }
 
 function SearchSelect({
@@ -51,6 +51,7 @@ function SearchSelect({
   disabled,
   emptyHint,
   onPick,
+  requestOpen = 0,
 }: {
   label: string;
   value: string;
@@ -60,15 +61,26 @@ function SearchSelect({
   disabled?: boolean;
   emptyHint?: string;
   onPick: (name: string) => void;
+  /** Increment to open the list once options are ready. */
+  requestOpen?: number;
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState(value);
+  const skipBlur = useRef(false);
+  const seenOpen = useRef(0);
 
   useEffect(() => {
     setQuery(value);
   }, [value]);
+
+  useEffect(() => {
+    if (!requestOpen || requestOpen === seenOpen.current || disabled || loading || options.length === 0) return;
+    seenOpen.current = requestOpen;
+    setQuery("");
+    setOpen(true);
+  }, [requestOpen, disabled, loading, options.length]);
 
   const filtered = useMemo(() => filterOptions(options, query), [options, query]);
 
@@ -80,7 +92,13 @@ function SearchSelect({
       <TextInput
         editable={!disabled}
         onBlur={() => {
-          setTimeout(() => setOpen(false), 180);
+          setTimeout(() => {
+            if (skipBlur.current) {
+              skipBlur.current = false;
+              return;
+            }
+            setOpen(false);
+          }, 300);
         }}
         onChangeText={(text) => {
           setQuery(text);
@@ -117,7 +135,7 @@ function SearchSelect({
             maxHeight: 180,
           }}
         >
-          {loading ? (
+          {loading && filtered.length === 0 ? (
             <View style={{ padding: 12, alignItems: "center" }}>
               <ActivityIndicator color={colors.ink} />
             </View>
@@ -126,7 +144,8 @@ function SearchSelect({
               <Pressable
                 key={name}
                 accessibilityRole="button"
-                onPress={() => {
+                onPressIn={() => {
+                  skipBlur.current = true;
                   setQuery(name);
                   setOpen(false);
                   onPick(name);
@@ -154,12 +173,14 @@ function PincodeSearchSelect({
   loadingCascade,
   disabled,
   onPick,
+  requestOpen = 0,
 }: {
   value: string;
   cascadePins: GeoPincodeItem[];
   loadingCascade?: boolean;
   disabled?: boolean;
   onPick: (item: GeoPincodeItem) => void;
+  requestOpen?: number;
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
@@ -167,10 +188,19 @@ function PincodeSearchSelect({
   const [query, setQuery] = useState(value);
   const [remoteHits, setRemoteHits] = useState<GeoPincodeItem[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(false);
+  const skipBlur = useRef(false);
+  const seenOpen = useRef(0);
 
   useEffect(() => {
     setQuery(value);
   }, [value]);
+
+  useEffect(() => {
+    if (!requestOpen || requestOpen === seenOpen.current || disabled || loadingCascade || cascadePins.length === 0) return;
+    seenOpen.current = requestOpen;
+    setQuery("");
+    setOpen(true);
+  }, [requestOpen, disabled, loadingCascade, cascadePins.length]);
 
   useEffect(() => {
     if (disabled) return;
@@ -241,7 +271,15 @@ function PincodeSearchSelect({
       <TextInput
         editable={!disabled}
         keyboardType="default"
-        onBlur={() => setTimeout(() => setOpen(false), 180)}
+        onBlur={() => {
+          setTimeout(() => {
+            if (skipBlur.current) {
+              skipBlur.current = false;
+              return;
+            }
+            setOpen(false);
+          }, 300);
+        }}
         onChangeText={(text) => {
           setQuery(text);
           setOpen(true);
@@ -277,7 +315,7 @@ function PincodeSearchSelect({
             maxHeight: 180,
           }}
         >
-          {loading ? (
+          {loading && suggestions.length === 0 ? (
             <View style={{ padding: 12, alignItems: "center" }}>
               <ActivityIndicator color={colors.ink} />
             </View>
@@ -286,7 +324,8 @@ function PincodeSearchSelect({
               <Pressable
                 key={`${item.pincode}-${item.label}`}
                 accessibilityRole="button"
-                onPress={() => {
+                onPressIn={() => {
+                  skipBlur.current = true;
                   setQuery(item.pincode);
                   setOpen(false);
                   onPick(item);
@@ -335,6 +374,9 @@ export function LocationCascade({
   const [loadingTehsils, setLoadingTehsils] = useState(false);
   const [loadingPins, setLoadingPins] = useState(false);
   const [loadNote, setLoadNote] = useState("");
+  const [openDistrict, setOpenDistrict] = useState(0);
+  const [openTehsil, setOpenTehsil] = useState(0);
+  const [openPin, setOpenPin] = useState(0);
 
   useEffect(() => {
     setTehsil(tehsilProp ?? "");
@@ -460,11 +502,13 @@ export function LocationCascade({
   const pickState = (name: string) => {
     if (name === state) return;
     setTehsil("");
+    setOpenDistrict((n) => n + 1);
     onSelect({ pincode: "", state: name, district: "", tehsil: null, label: name });
   };
 
   const pickDistrict = (name: string) => {
     setTehsil("");
+    setOpenTehsil((n) => n + 1);
     onSelect({ pincode: "", state, district: name, tehsil: null, label: `${name}, ${state}` });
   };
 
@@ -493,6 +537,7 @@ export function LocationCascade({
           onPick={pickDistrict}
           options={districts}
           placeholder={t("Type to search district")}
+          requestOpen={openDistrict}
           value={district}
         />
         <SearchSelect
@@ -502,10 +547,12 @@ export function LocationCascade({
           loading={loadingTehsils}
           onPick={(name) => {
             setTehsil(name);
+            setOpenPin((n) => n + 1);
             onSelect({ pincode: "", state, district, tehsil: name, label: `${name}, ${district}` });
           }}
           options={tehsils}
           placeholder={t("Type to search tehsil")}
+          requestOpen={openTehsil}
           value={tehsil}
         />
         <PincodeSearchSelect
@@ -516,6 +563,7 @@ export function LocationCascade({
             if (item.tehsil) setTehsil(item.tehsil);
             onSelect(item);
           }}
+          requestOpen={openPin}
           value={pincode}
         />
       </View>

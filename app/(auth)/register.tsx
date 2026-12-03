@@ -21,6 +21,8 @@ import {
   useResendOtp,
   useSignup,
   useVerifySignupEmail,
+  isSignupComplete,
+  isOtpEnabled,
 } from "../../hooks/useAuth";
 import { useOtpResendCooldown } from "../../hooks/useOtpResendCooldown";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -269,6 +271,16 @@ export default function RegisterScreen() {
         phone: phone.replace(/\D/g, ""),
       })
       .then((challenge) => {
+        if (isSignupComplete(challenge)) {
+          setMessage(challenge.message);
+          router.replace(loginPathAfterSignup(email));
+          return;
+        }
+        if (!isOtpEnabled()) {
+          setMessage("Account created. You can sign in now.");
+          router.replace(loginPathAfterSignup(email));
+          return;
+        }
         setOtpSessionId(challenge.otp_session_id);
         setSignupStep("verification");
         signupResendCooldown.startFromChallenge(challenge.resend_after);
@@ -479,7 +491,9 @@ export default function RegisterScreen() {
                   <ProfileField autoComplete="new-password" label={t("Confirm password")} onChangeText={setConfirmPassword} placeholder={t("Re-enter password")} secureTextEntry value={confirmPassword} />
                 </View>
                 <Text style={{ marginTop: 14, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, lineHeight: 17 }}>
-                  {t("We’ll email a verification code. After that, sign in with your password.")}
+                  {isOtpEnabled()
+                    ? t("We’ll email a verification code. After that, sign in with your password.")
+                    : t("Create your account, then sign in with your password.")}
                 </Text>
                 <View style={{ marginTop: 18 }}>
                   <Button

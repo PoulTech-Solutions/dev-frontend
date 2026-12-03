@@ -32,3 +32,11 @@ export function isMockAuthEnabled(): boolean {
   if (flag === "false") return false;
   return false;
 }
+
+/** Match backend OTP_ENABLED — default off for local/dev (no email code step in the app). */
+export function isOtpEnabled(): boolean {
+  const flag = process.env.EXPO_PUBLIC_OTP_ENABLED?.trim().toLowerCase();
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  return false;
+}

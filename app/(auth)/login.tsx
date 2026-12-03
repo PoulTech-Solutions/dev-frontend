@@ -55,7 +55,10 @@ import {
   useResendOtp,
   useResetPassword,
   DEMO_OTP,
+  isOtpEnabled,
+  isTokenPayload,
 } from "../../hooks/useAuth";
+import { fetchProfile } from "../../services/authService";
 import { OtpInput } from "../../components/forms/OtpInput";
 import { useOtpResendCooldown } from "../../hooks/useOtpResendCooldown";
 import { useGoogleAuth } from "../../hooks/useGoogleAuth";
@@ -519,7 +522,13 @@ function LoginForm() {
     setBanner("");
     try {
       const result = await requestRestore.mutateAsync(parsedEmail.data);
-      if (result.otp_session_id) {
+      if (result.access_token) {
+        const user = await fetchProfile(result.access_token);
+        await finishSignIn({ accessToken: result.access_token, user }, true);
+        setShowRestoreHint(false);
+        return;
+      }
+      if (result.otp_session_id && isOtpEnabled()) {
         setRestoreOtpSessionId(result.otp_session_id);
         setRestoreOtp("");
         restoreResendCooldown.startFromChallenge(result.resend_after);
@@ -580,8 +589,9 @@ function LoginForm() {
   ) => {
     await completeSignIn(result.user, result.accessToken, remember);
     haptic("success");
+    // OTP off: email can never be "verified" by code, so ignore must_verify_email.
     const needsProfileSetup =
-      Boolean(result.mustVerifyEmail ?? result.user.mustVerifyEmail) ||
+      (isOtpEnabled() && Boolean(result.mustVerifyEmail ?? result.user.mustVerifyEmail)) ||
       result.user.isProfileComplete === false;
     if (result.mustChangePassword) {
       setBanner("Sign-in succeeded. Change your password in profile settings.");
@@ -597,6 +607,24 @@ function LoginForm() {
       remember_me: rememberMe,
       confirm_device_switch: deviceSwitch,
     });
+    if (isTokenPayload(challenge)) {
+      const user = await fetchProfile(challenge.access_token);
+      await finishSignIn(
+        {
+          accessToken: challenge.access_token,
+          user,
+          mustVerifyEmail: challenge.must_verify_email,
+        },
+        rememberMe,
+      );
+      return;
+    }
+    if (!isOtpEnabled()) {
+      showError(
+        "Sign-in did not return a session. Rebuild the web app with EXPO_PUBLIC_OTP_ENABLED=false and ensure the API has OTP_ENABLED=false.",
+      );
+      return;
+    }
     setConfirmDeviceSwitch(deviceSwitch);
     setOtpSessionId(challenge.otp_session_id);
     setOtpHint(challenge.masked_destination ?? "");
@@ -620,6 +648,15 @@ function LoginForm() {
     try {
       if (isMockAuthEnabled) {
         const challenge = await loginChallenge.mutateAsync(values);
+        if (isTokenPayload(challenge)) {
+          const user = await fetchProfile(challenge.access_token);
+          await finishSignIn({ accessToken: challenge.access_token, user }, rememberMe);
+          return;
+        }
+        if (!isOtpEnabled()) {
+          showError("Demo sign-in did not return a session.");
+          return;
+        }
         setOtpSessionId(challenge.otp_session_id);
         loginResendCooldown.startFromChallenge(challenge.resend_after);
         setLoginPhase("otp");
@@ -705,6 +742,12 @@ function LoginForm() {
         setConfirmNewPassword("");
         resetResendCooldown.startFromChallenge(result.resend_after);
         setLoginPhase("reset");
+      } else if (!isOtpEnabled()) {
+        setResetOtpSessionId("");
+        setResetOtp("");
+        setNewPassword("");
+        setConfirmNewPassword("");
+        setLoginPhase("reset");
       }
       setBanner(
         result.masked_destination
@@ -718,7 +761,7 @@ function LoginForm() {
   };
 
   const submitPasswordReset = async () => {
-    if (resetOtp.length !== 6) {
+    if (isOtpEnabled() && resetOtp.length !== 6) {
       showError("Enter the 6-digit verification code.");
       return;
     }
@@ -732,12 +775,21 @@ function LoginForm() {
     }
     setBanner("");
     try {
-      const result = await resetPasswordMutation.mutateAsync({
-        otp_session_id: resetOtpSessionId,
-        otp: resetOtp,
-        password: newPassword,
-        confirm_password: confirmNewPassword,
-      });
+      const email = emailForm.getValues("email").trim().toLowerCase();
+      const result = await resetPasswordMutation.mutateAsync(
+        isOtpEnabled()
+          ? {
+              otp_session_id: resetOtpSessionId,
+              otp: resetOtp,
+              password: newPassword,
+              confirm_password: confirmNewPassword,
+            }
+          : {
+              email,
+              password: newPassword,
+              confirm_password: confirmNewPassword,
+            },
+      );
       setLoginPhase("password");
       setResetOtpSessionId("");
       setBanner(result.message || "Password updated. Sign in with your new password.");
@@ -1074,7 +1126,7 @@ function LoginForm() {
 
       <View style={{ marginTop: 20 }}>
         <View style={{ gap: 16 }}>
-            {loginPhase === "restore" ? (
+            {loginPhase === "restore" && isOtpEnabled() ? (
               <View style={{ gap: 14 }}>
                 <Text
                   style={{
@@ -1159,13 +1211,17 @@ function LoginForm() {
                     textAlign: "center",
                   }}
                 >
-                  {t("Enter the code from your email and choose a new password.")}
+                  {isOtpEnabled()
+                    ? t("Enter the code from your email and choose a new password.")
+                    : t("Choose a new password for your account.")}
                 </Text>
-                <OtpInput
-                  value={resetOtp}
-                  onChange={setResetOtp}
-                  onComplete={() => undefined}
-                />
+                {isOtpEnabled() ? (
+                  <OtpInput
+                    value={resetOtp}
+                    onChange={setResetOtp}
+                    onComplete={() => undefined}
+                  />
+                ) : null}
                 <Input
                   accessibilityLabel={t("New password")}
                   autoComplete="new-password"
@@ -1201,31 +1257,33 @@ function LoginForm() {
                 />
                 <Button
                   accessibilityLabel={t("Reset password")}
-                  disabled={resetOtp.length !== 6 || newPassword.length < 8}
+                  disabled={(isOtpEnabled() && resetOtp.length !== 6) || newPassword.length < 8}
                   label={t("Reset password")}
                   loading={resetPasswordMutation.isPending}
                   onPress={() => void submitPasswordReset()}
                 />
-                <TouchableOpacity
-                  onPress={() => void resendResetOtp()}
-                  disabled={resendOtp.isPending || !resetResendCooldown.canResend}
-                >
-                  <Text
-                    style={{
-                      textAlign: "center",
-                      color: resetResendCooldown.canResend ? COLOR_ACCENT : "#94A3B8",
-                      fontFamily: FONT_SEMIBOLD,
-                      fontSize: 12,
-                    }}
+                {isOtpEnabled() ? (
+                  <TouchableOpacity
+                    onPress={() => void resendResetOtp()}
+                    disabled={resendOtp.isPending || !resetResendCooldown.canResend}
                   >
-                    {resetResendCooldown.canResend
-                      ? t("Resend code")
-                      : t("Resend code in {seconds}s").replace(
-                          "{seconds}",
-                          String(resetResendCooldown.secondsLeft),
-                        )}
-                  </Text>
-                </TouchableOpacity>
+                    <Text
+                      style={{
+                        textAlign: "center",
+                        color: resetResendCooldown.canResend ? COLOR_ACCENT : "#94A3B8",
+                        fontFamily: FONT_SEMIBOLD,
+                        fontSize: 12,
+                      }}
+                    >
+                      {resetResendCooldown.canResend
+                        ? t("Resend code")
+                        : t("Resend code in {seconds}s").replace(
+                            "{seconds}",
+                            String(resetResendCooldown.secondsLeft),
+                          )}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity
                   onPress={() => {
                     setLoginPhase("password");
@@ -1340,7 +1398,7 @@ function LoginForm() {
                 </Text>
               </TouchableOpacity>
             </View>
-            {loginPhase === "otp" ? (
+            {loginPhase === "otp" && isOtpEnabled() ? (
               <View style={{ gap: 12, marginTop: 8 }}>
                 <Text
                   style={{

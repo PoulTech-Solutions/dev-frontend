@@ -67,7 +67,6 @@ function CheckoutPortal({ children, visible }: { children: ReactNode; visible: b
     const { createPortal } = require("react-dom") as typeof import("react-dom");
     return createPortal(
       <View
-        // @ts-expect-error RN web accepts fixed
         style={{
           position: "fixed",
           top: 0,
@@ -664,7 +663,6 @@ export function RazorpayCheckoutModal({
             borderRadius: 12,
             overflow: "hidden",
             backgroundColor: "#FFFFFF",
-            // @ts-expect-error web shadow
             boxShadow: Platform.OS === "web" ? "0 24px 64px rgba(15,23,42,0.35)" : undefined,
             elevation: 24,
           }}

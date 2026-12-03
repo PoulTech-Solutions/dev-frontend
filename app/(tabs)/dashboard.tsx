@@ -429,16 +429,30 @@ export default function DashboardScreen() {
                 const yearDelta = rate ? rateDelta(rate.year) : 0;
                 const isLiveRate = isLiveMarketRateId(card.id, demoMode, marketQuery.data);
                 const hasMergedPrice = hasDynamicMarketValue(rate);
+                const isPoultryCard = card.id === "culls" || card.id === "broilers";
+                const isCalendarRateCard = card.id === "eggs" || isPoultryCard;
                 const rateUnavailable =
                   !demoMode &&
-                  (card.id === "eggs" || card.id === "culls" || card.id === "broilers") &&
+                  isCalendarRateCard &&
                   !isLiveRate &&
                   !hasMergedPrice &&
                   !marketLoading;
+                const locationReady = demoMode || !needsMarketLocation;
+                // Culls/broiler: always Yesterday | Today | Tomorrow. ₹ only for that exact date.
                 const showPriceRow =
                   Boolean(rate) &&
-                  !rateUnavailable &&
-                  (today !== null || yesterday !== null || tomorrow !== null || hasMergedPrice);
+                  (demoMode ||
+                    (isPoultryCard && !marketLoading) ||
+                    (card.id === "eggs" &&
+                      locationReady &&
+                      !marketLoading &&
+                      !marketSyncMissing) ||
+                    (!isCalendarRateCard &&
+                      !rateUnavailable &&
+                      (today !== null ||
+                        yesterday !== null ||
+                        tomorrow !== null ||
+                        hasMergedPrice)));
                 return (
                   <View
                     key={card.id}
@@ -534,7 +548,7 @@ export default function DashboardScreen() {
                       </View>
 
                       <View style={{ padding: 12 }}>
-                        {showPriceRow ? (
+                        {isPoultryCard || showPriceRow ? (
                           <View style={{ flexDirection: "row", gap: 8 }}>
                             {(
                               [
@@ -601,7 +615,9 @@ export default function DashboardScreen() {
                           <Text style={{ color: theme.muted, fontFamily: "Poppins_400Regular", fontSize: 14 }}>
                             {rateUnavailable && !hasProfileLocation && card.id === "eggs"
                               ? t("Set location in My settings")
-                              : t("N/A")}
+                              : isCalendarRateCard && rateUnavailable
+                                ? t("No published rates for this zone yet")
+                                : t("N/A")}
                           </Text>
                         )}
                       </View>
@@ -678,10 +694,10 @@ export default function DashboardScreen() {
                               textTransform: "uppercase",
                             }}
                           >
-                            {t("Farm performance")}
+                            {t("Farm records")}
                           </Text>
                           <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 11, lineHeight: 16 }}>
-                            {t("Income, expenses, and sales from your Mitra billing.")}
+                            {t("Shed flock summary — open Details for the record book.")}
                           </Text>
                         </View>
                         <Pressable
@@ -698,13 +714,14 @@ export default function DashboardScreen() {
                           }}
                         >
                           <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
-                            {t("Flock records")}
+                            {t("My Farm")}
                           </Text>
                         </Pressable>
                       </View>
                       <OwnerMitraDashboardPanel
                         error={mitraDashboardQuery.error}
                         farms={mitraDashboardQuery.data?.farms ?? []}
+                        sheds={mitraDashboardQuery.data?.sheds ?? []}
                         isError={mitraDashboardQuery.isError}
                         isLoading={mitraDashboardQuery.isLoading}
                         recentSales={mitraDashboardQuery.data?.recent_sales ?? []}

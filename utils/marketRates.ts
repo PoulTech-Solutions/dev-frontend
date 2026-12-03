@@ -74,14 +74,6 @@ function emptyRateShell(rate: AdminDemoRate): AdminDemoRate {
   };
 }
 
-function latestSeriesValue(series: number[] | undefined): string {
-  if (!series?.length) return "";
-  for (let i = series.length - 1; i >= 0; i -= 1) {
-    if (Number.isFinite(series[i])) return String(series[i]);
-  }
-  return "";
-}
-
 /** True when the API card has any price the UI can show (today or published series). */
 export function apiCardHasDisplayablePrice(card: MarketRateCard | undefined): boolean {
   if (!card) return false;
@@ -95,17 +87,9 @@ export function apiCardHasDisplayablePrice(card: MarketRateCard | undefined): bo
 }
 
 function mapApiCardToRate(shell: AdminDemoRate, live: MarketRateCard): AdminDemoRate {
-  // NECC / admin often omit "today" (holiday, lag). Prefer calendar fields, then series.
-  let value = live.value?.trim() ?? "";
-  if (!value) value = latestSeriesValue(live.month);
-  if (!value) value = latestSeriesValue(live.history);
-  if (!value) value = latestSeriesValue(live.year);
-
-  let previousValue = live.previousValue?.trim() ?? "";
-  if (!previousValue && live.month && live.month.length >= 2) {
-    const prev = live.month[live.month.length - 2];
-    if (Number.isFinite(prev)) previousValue = String(prev);
-  }
+  // Exact calendar days only: no entry for a day means N/A (never fill from month/year series).
+  const value = live.value?.trim() ?? "";
+  const previousValue = live.previousValue?.trim() ?? "";
 
   return {
     ...shell,
@@ -159,6 +143,37 @@ export function hasDynamicMarketValue(rate: AdminDemoRate | undefined): boolean 
   if (parseMarketAmount(rate.nextValue) !== null) return true;
   if (rate.month?.some((n) => Number.isFinite(n))) return true;
   return false;
+}
+
+export function hasMarketRateCard(
+  id: string,
+  data: MarketDashboardResponse | undefined,
+): boolean {
+  const card = data?.rates?.find((item) => item.id === id);
+  return apiCardHasDisplayablePrice(card);
+}
+
+/** Culls/broilers may show calendar hints (prev/next) before today is published. */
+export function hasPoultryCalendarHint(rate: AdminDemoRate | undefined): boolean {
+  if (!rate || (rate.id !== "culls" && rate.id !== "broilers")) return false;
+  if (parseMarketAmount(rate.previousValue) !== null) return true;
+  if (parseMarketAmount(rate.nextValue) !== null) return true;
+  return rate.month?.some((n) => Number.isFinite(n)) ?? false;
+}
+
+export function shouldShowMarketTriplet(
+  id: string,
+  demoMode: boolean,
+  data: MarketDashboardResponse | undefined,
+  rate: AdminDemoRate,
+): boolean {
+  if (demoMode) return parseMarketAmount(rate.value) !== null;
+  if (id === "eggs" || id === "culls" || id === "broilers") {
+    return (
+      hasDynamicMarketValue(rate) || hasMarketRateCard(id, data) || hasPoultryCalendarHint(rate)
+    );
+  }
+  return hasDynamicMarketValue(rate);
 }
 
 /** Prefer API ticker value; if blank, use merged card display value. */

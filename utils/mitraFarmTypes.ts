@@ -3,6 +3,7 @@ import type { FarmUnitType } from "../services/mitraService";
 export type FarmTypeOption = {
   value: FarmUnitType;
   supportsDailyRecords: boolean;
+  maxCycleDays?: number;
 };
 
 /** Fallback when API is unreachable; keep in sync with backend `FarmUnitType`. */

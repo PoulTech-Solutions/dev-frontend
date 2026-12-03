@@ -3,12 +3,34 @@ import { mapBackendRole, mapProfileToAuthUser } from "./authMapper";
 import type { AuthUser } from "../store/useAuthStore";
 
 export interface OtpChallenge {
+  otp_required?: boolean;
   otp_session_id: string;
   purpose: string;
   expires_in?: number;
   resend_after?: number;
   masked_destination?: string;
   hint?: string;
+}
+
+export interface SignupCompleteResponse {
+  otp_required: false;
+  message: string;
+}
+
+export type SignupResponse = OtpChallenge | SignupCompleteResponse;
+
+export function isTokenPayload(value: unknown): value is TokenPayload {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "access_token" in value &&
+    typeof (value as TokenPayload).access_token === "string" &&
+    (value as TokenPayload).access_token.length > 0
+  );
+}
+
+export function isSignupComplete(value: SignupResponse): value is SignupCompleteResponse {
+  return "otp_required" in value && value.otp_required === false;
 }
 
 export interface TokenPayload {
@@ -56,8 +78,8 @@ export interface SignupRequestBody {
   phone: string;
 }
 
-export async function signup(body: SignupRequestBody): Promise<OtpChallenge> {
-  const { data } = await api.post<OtpChallenge>("/auth/signup", body);
+export async function signup(body: SignupRequestBody): Promise<SignupResponse> {
+  const { data } = await api.post<SignupResponse>("/auth/signup", body);
   return data;
 }
 
@@ -84,12 +106,14 @@ export async function resendOtpChallenge(
   return data;
 }
 
+export type LoginChallengeResult = OtpChallenge | TokenPayload;
+
 export async function loginChallenge(
   email: string,
   password: string,
   options?: LoginChallengeOptions,
-): Promise<OtpChallenge> {
-  const { data } = await api.post<OtpChallenge>("/auth/login", {
+): Promise<LoginChallengeResult> {
+  const { data } = await api.post<LoginChallengeResult>("/auth/login", {
     email,
     password,
     remember_me: options?.remember_me ?? false,
@@ -216,8 +240,9 @@ export async function forgotPassword(email: string): Promise<ForgotPasswordResul
 }
 
 export async function resetPassword(body: {
-  otp_session_id: string;
-  otp: string;
+  otp_session_id?: string;
+  otp?: string;
+  email?: string;
   password: string;
   confirm_password: string;
 }): Promise<{ message: string }> {
@@ -240,13 +265,22 @@ export async function verifyOtp(
 }
 
 /** Soft-deleted account → email OTP challenge (same shape as forgot-password). */
-export async function requestAccountRestore(email: string): Promise<ForgotPasswordResult> {
-  const { data } = await api.post<OtpChallenge>("/auth/restore", { email });
+export type AccountRestoreStartResult = ForgotPasswordResult & { access_token?: string };
+
+export async function requestAccountRestore(email: string): Promise<AccountRestoreStartResult> {
+  const { data } = await api.post<OtpChallenge & TokenPayload>("/auth/restore", { email });
+  if (isTokenPayload(data)) {
+    return {
+      message: "Account restored.",
+      access_token: data.access_token,
+    };
+  }
+  const challenge = data as OtpChallenge;
   return {
-    message: data.hint ?? "If an account can be restored, we sent a code to your email.",
-    otp_session_id: data.otp_session_id,
-    masked_destination: data.masked_destination,
-    resend_after: data.resend_after,
+    message: challenge.hint ?? "If an account can be restored, we sent a code to your email.",
+    otp_session_id: challenge.otp_session_id,
+    masked_destination: challenge.masked_destination,
+    resend_after: challenge.resend_after,
   };
 }
 
@@ -264,11 +298,13 @@ export async function confirmAccountRestore(
   return { access_token: data.access_token, user };
 }
 
+export type EmailChangeStartResult = OtpChallenge | (TokenPayload & { profile?: Record<string, unknown> });
+
 export async function startEmailChange(body: {
   email: string;
   password: string;
-}): Promise<OtpChallenge> {
-  const { data } = await api.post<OtpChallenge>("/me/email", body);
+}): Promise<EmailChangeStartResult> {
+  const { data } = await api.post<EmailChangeStartResult>("/me/email", body);
   return data;
 }
 

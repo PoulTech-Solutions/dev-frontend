@@ -16,6 +16,8 @@ import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
 import { canManageAdmins, canManageStaff } from "../../utils/permissions";
 import type { AdminUserItem, InternalRole } from "../../services/adminService";
+import { isAdminUserItem } from "../../hooks/useAdminUsers";
+import { isOtpEnabled } from "../../utils/apiConfig";
 import { FormModal } from "../ui/FormModal";
 
 const REGULAR = "Poppins_400Regular";
@@ -190,6 +192,16 @@ export function InternalUsersPanel({
       },
       {
         onSuccess: (challenge) => {
+          if (isAdminUserItem(challenge)) {
+            resetForm();
+            onCreateOpenChange?.(false);
+            return;
+          }
+          if (!isOtpEnabled()) {
+            resetForm();
+            onCreateOpenChange?.(false);
+            return;
+          }
           setOtpSessionId(challenge.otp_session_id);
           setMasked(challenge.masked_destination ?? email.trim());
           setHint(challenge.hint ?? "");
@@ -533,12 +545,18 @@ export function InternalUsersPanel({
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={{ color: "#fff", fontFamily: SEMIBOLD, fontSize: 13 }}>
-                  {t(otpSessionId ? "Send a new code" : "Send verification code")}
+                  {t(
+                    isOtpEnabled()
+                      ? otpSessionId
+                        ? "Send a new code"
+                        : "Send verification code"
+                      : "Create user",
+                  )}
                 </Text>
               )}
             </Pressable>
 
-            {otpSessionId ? (
+            {otpSessionId && isOtpEnabled() ? (
               <View style={{ gap: 8 }}>
                 <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
                   {hint || t("Enter the 6-digit code sent to")} {masked}

@@ -34,8 +34,8 @@ import { formatApiUserMessage } from "../../utils/apiErrors";
 import { BACKEND_PASSWORD_HINT, BACKEND_PASSWORD_REGEX } from "../../utils/authValidation";
 import { isInternalAccount } from "../../utils/permissions";
 import { planFeatureLabel, planFeatureLines } from "../../utils/planFeatures";
-import { MarketLocationPrompt } from "../../components/market/MarketLocationPrompt";
 import { AccountSecurityPanel } from "../../components/profile/AccountSecurityPanel";
+import { LocationCascade } from "../../components/profile/LocationCascade";
 import { pickImage } from "../../services/pickImage";
 import {
   formatPaiseInr,
@@ -451,6 +451,11 @@ export default function ProfileScreen() {
       setMessage("Choose your account role before updating the profile.");
       return;
     }
+    const pin = pincode.trim();
+    if ((state.trim() || district.trim() || tehsil.trim()) && !/^[1-9][0-9]{5}$/.test(pin)) {
+      setMessage("Pick a 6-digit pincode from the list.");
+      return;
+    }
     setIsSaving(true);
     try {
       const useBackend = !isMockAuthEnabled && !user.id.startsWith("mock-");
@@ -462,11 +467,11 @@ export default function ProfileScreen() {
           first_name,
           last_name,
           phone: phone.trim() || undefined,
-          village_city: city.trim() || undefined,
+          village_city: (tehsil.trim() || district.trim() || city.trim()) || undefined,
           state: state.trim() || undefined,
           district: district.trim() || undefined,
           tehsil: tehsil.trim() || undefined,
-          pincode: pincode.trim() || undefined,
+          pincode: pin || undefined,
           region: user.role === "poultry_owner" ? farmName.trim() || undefined : undefined,
         });
         await queryClient.invalidateQueries({ queryKey: ["market"] });
@@ -706,7 +711,6 @@ export default function ProfileScreen() {
                 <Field editable={false} keyboardType="email-address" label={t("Email address")} onChangeText={setEmail} value={email} />
                 <Field keyboardType="phone-pad" label={t("Phone number")} onChangeText={setPhone} value={phone} />
                 {user?.role === "poultry_owner" ? <Field label={t("Farm name")} onChangeText={setFarmName} value={farmName} /> : null}
-                <Field label={t("City")} onChangeText={setCity} value={city} />
               </View>
             ) : (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
@@ -714,9 +718,30 @@ export default function ProfileScreen() {
                 <DetailRow label={t("Email address")} value={email} />
                 <DetailRow label={t("Phone number")} value={phone} />
                 {user?.role === "poultry_owner" ? <DetailRow label={t("Farm name")} value={farmName} /> : null}
-                <DetailRow label={t("City")} value={city} />
+                <DetailRow label={t("State")} value={state} />
+                <DetailRow label={t("District")} value={district} />
+                <DetailRow label={t("Tehsil / city")} value={tehsil || city} />
+                <DetailRow label={t("Pincode")} value={pincode} />
               </View>
             )}
+            {editingProfile && !profileLocked ? (
+              <View style={{ marginTop: 10, width: "100%" }}>
+                <LocationCascade
+                  district={district}
+                  editable
+                  onSelect={(item) => {
+                    setState(item.state);
+                    setDistrict(item.district);
+                    setTehsil(item.tehsil ?? "");
+                    setPincode(item.pincode);
+                    setCity(item.tehsil || item.district || "");
+                  }}
+                  pincode={pincode}
+                  state={state}
+                  tehsil={tehsil}
+                />
+              </View>
+            ) : null}
 
             {message ? (
               <StatusBanner
@@ -728,17 +753,10 @@ export default function ProfileScreen() {
             ) : null}
             {editingProfile && !profileLocked ? (
               <View style={{ marginTop: 12, alignSelf: "flex-start", minWidth: 180 }}>
-                <Button accessibilityLabel="Save profile changes" label={t("Save changes")} loading={isSaving} onPress={() => void saveProfile()} />
+                <Button accessibilityLabel={t("Save location")} label={t("Save location")} loading={isSaving} onPress={() => void saveProfile()} />
               </View>
             ) : null}
           </SettingsCard>
-
-          {!profileLocked ? (
-            <SettingsCard tone="amber">
-              <SectionTitle size="sm" title="Farm location" tone="amber" />
-              <MarketLocationPrompt compact startCollapsed />
-            </SettingsCard>
-          ) : null}
 
           <View
             style={{

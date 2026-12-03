@@ -149,16 +149,17 @@ export function RateDetailModal({
   const [filterYear, setFilterYear] = useState(() => new Date().getFullYear());
   const [filterMonth, setFilterMonth] = useState(() => new Date().getMonth() + 1);
   const [filterWeek, setFilterWeek] = useState(() => Math.ceil(new Date().getDate() / 7));
-  const [weekPicked, setWeekPicked] = useState(false);
   const trendFiltersEnabled = (isEggs || isPoultryLive) && Boolean(zone);
+  const istNow = marketIstToday();
 
   useEffect(() => {
-    if (visible) {
-      setWindow(initialWindow);
-      setZone(null);
-      setWeekPicked(false);
-    }
-  }, [visible, initialWindow]);
+    if (!visible) return;
+    setWindow(initialWindow);
+    setZone(null);
+    setFilterYear(istNow.year);
+    setFilterMonth(istNow.month);
+    setFilterWeek(Math.ceil(istNow.day / 7));
+  }, [visible, initialWindow, istNow.year, istNow.month, istNow.day]);
 
   const zonesQuery = useMarketZones(visible && (isEggs || isPoultryLive));
   const dashboardQuery = useMarketDashboard(zone, visible && (isEggs || isPoultryLive));
@@ -175,7 +176,7 @@ export function RateDetailModal({
   const trendOpts = {
     year: filterYear,
     month: filterMonth,
-    week: window === "days" && weekPicked ? filterWeek : undefined,
+    week: window === "days" ? filterWeek : undefined,
   };
   const eggTrendQuery = useEggTrend(zone, trendWindow, visible && isEggs && trendFiltersEnabled, trendOpts);
   const poultryTrendQuery = usePoultryTrend(
@@ -238,20 +239,35 @@ export function RateDetailModal({
   useEffect(() => {
     const years = coverageQuery.data?.years;
     if (!Array.isArray(years) || !years.length) return;
-    setFilterYear((prev) => (years.includes(prev) ? prev : years[0]));
+    setFilterYear((prev) => {
+      if (years.includes(prev)) return prev;
+      const now = marketIstToday().year;
+      return years.includes(now) ? now : years[0];
+    });
   }, [coverageQuery.data]);
 
   useEffect(() => {
     const months = coverageQuery.data?.months?.[String(filterYear)] ?? [];
     if (!Array.isArray(months) || !months.length) return;
-    setFilterMonth((prev) => (months.includes(prev) ? prev : months[months.length - 1]));
+    setFilterMonth((prev) => {
+      if (months.includes(prev)) return prev;
+      const now = marketIstToday();
+      if (filterYear === now.year && months.includes(now.month)) return now.month;
+      return months[months.length - 1];
+    });
   }, [coverageQuery.data, filterYear]);
 
   useEffect(() => {
     const key = `${filterYear}-${String(filterMonth).padStart(2, "0")}`;
     const weeks = coverageQuery.data?.weeks?.[key] ?? [];
     if (!Array.isArray(weeks) || !weeks.length) return;
-    setFilterWeek((prev) => (weeks.includes(prev) ? prev : weeks[weeks.length - 1]));
+    setFilterWeek((prev) => {
+      if (weeks.includes(prev)) return prev;
+      const now = marketIstToday();
+      const currentWeek = Math.ceil(now.day / 7);
+      if (filterYear === now.year && filterMonth === now.month && weeks.includes(currentWeek)) return currentWeek;
+      return weeks[weeks.length - 1];
+    });
   }, [coverageQuery.data, filterYear, filterMonth]);
 
   useEffect(() => {
@@ -526,10 +542,7 @@ export function RateDetailModal({
               <FilterChips
                 options={weekOptions}
                 selected={filterWeek}
-                onSelect={(id) => {
-                  setWeekPicked(true);
-                  setFilterWeek(id);
-                }}
+                onSelect={setFilterWeek}
                 theme={theme}
               />
             ) : null}
@@ -554,7 +567,7 @@ export function RateDetailModal({
             <RateChart color={color} formatValue={(value) => n(money(value))} height={160} points={chartPoints} />
           ) : (
             <Text style={{ color: theme.muted, fontFamily: "Poppins_500Medium", fontSize: 13 }}>
-              {t("Rates will appear when market data is connected.")}
+              {t("N/A")}
             </Text>
           )}
         </View>
@@ -583,7 +596,7 @@ export function RateDetailModal({
                   >
                     <Text style={{ color: theme.muted, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>{day.day}</Text>
                     <Text style={{ marginTop: 2, color: theme.ink, fontFamily: "Poppins_700Bold", fontSize: 13 }}>
-                      {day.price ? `₹${day.price}` : "—"}
+                      {day.price ? `₹${day.price}` : t("N/A")}
                     </Text>
                   </Pressable>
                 </View>

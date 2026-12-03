@@ -8,11 +8,15 @@ import { getAuthErrorMessage, isMockAuthEnabled } from "../../hooks/useAuth";
 import {
   confirmEmailChange,
   deleteMyAccount,
+  fetchProfile,
+  isTokenPayload,
   listMySessions,
   revokeMySession,
   startEmailChange,
   type AuthSessionItem,
 } from "../../services/authService";
+import { isOtpEnabled } from "../../utils/apiConfig";
+import { mapProfileToAuthUser } from "../../services/authMapper";
 import { useAuthStore } from "../../store/useAuthStore";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
@@ -116,6 +120,21 @@ export function AccountSecurityPanel() {
     setEmailBusy(true);
     try {
       const challenge = await startEmailChange({ email: emailNext.trim(), password: emailPassword });
+      if (isTokenPayload(challenge)) {
+        const user = challenge.profile
+          ? mapProfileToAuthUser(challenge.profile)
+          : await fetchProfile(challenge.access_token);
+        await completeSignIn(user, challenge.access_token, true);
+        setEmailNext("");
+        setEmailPassword("");
+        setEmailNote(t("Email updated. Other devices were signed out."));
+        refreshSessions();
+        return;
+      }
+      if (!isOtpEnabled()) {
+        setEmailNote(t("Email updated."));
+        return;
+      }
       setEmailOtpSession(challenge.otp_session_id);
       setEmailNote(
         challenge.hint ||
@@ -212,7 +231,9 @@ export function AccountSecurityPanel() {
           <View style={{ gap: 8 }}>
             <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 13 }}>{t("Change email")}</Text>
             <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, lineHeight: 16 }}>
-              {t("We verify the new address with a code. Your current password is required.")}
+              {isOtpEnabled()
+                ? t("We verify the new address with a code. Your current password is required.")
+                : t("Enter the new address and your current password.")}
             </Text>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               <Field
@@ -228,12 +249,12 @@ export function AccountSecurityPanel() {
                 value={emailPassword}
               />
             </View>
-            {!emailOtpSession ? (
+            {!emailOtpSession || !isOtpEnabled() ? (
               <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                 <View style={{ minWidth: 140, flexGrow: 1 }}>
                   <Button
-                    accessibilityLabel={t("Send email code")}
-                    label="Send code"
+                    accessibilityLabel={isOtpEnabled() ? t("Send email code") : t("Update email")}
+                    label={isOtpEnabled() ? "Send code" : "Update email"}
                     loading={emailBusy}
                     onPress={() => void startEmail()}
                   />
