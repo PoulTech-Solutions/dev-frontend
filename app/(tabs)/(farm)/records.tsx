@@ -1,5 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect, useRouter, type Href } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -15,13 +15,17 @@ import { useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
-  useDeleteMitraUnit,
   useMitraFarmTypes,
   useMitraTrashedUnits,
   usePurgeMitraUnit,
   useRestoreMitraUnit,
 } from "../../../hooks/useMitra";
-import { createMitraFarmUnit, loadMitraFarms } from "../../../services/mitraFarmAdapter";
+import {
+  addMitraShedToFarm,
+  createMitraFarmUnit,
+  deleteMitraFarmById,
+  loadMitraFarms,
+} from "../../../services/mitraFarmAdapter";
 import { FARM_TYPE_LABELS, type FarmUnitType } from "../../../services/mitraService";
 import { addShedToFarm, createShedRecord, loadFarms, saveFarm, type SavedFarm } from "../../../services/localRecords";
 import { useAuthStore } from "../../../store/useAuthStore";
@@ -37,6 +41,7 @@ import { canDeleteMitra, canWriteMitra } from "../../../utils/permissions";
 
 export default function FarmRecordsScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ addFarm?: string; farmId?: string }>();
   const { width } = useAppLayout();
   const { colors, isDark } = useAppTheme();
   const pageBg = pageToneColor("green", isDark, colors.page);
@@ -52,7 +57,6 @@ export default function FarmRecordsScreen() {
   const phone = user?.phone?.replace(/\D/g, "") ?? "";
   const farmTypesQuery = useMitraFarmTypes(liveApi);
   const trashQuery = useMitraTrashedUnits(liveApi && canDelete);
-  const deleteUnit = useDeleteMitraUnit();
   const restoreUnit = useRestoreMitraUnit();
   const purgeUnit = usePurgeMitraUnit();
   const [farms, setFarms] = useState<SavedFarm[]>([]);
@@ -121,6 +125,18 @@ export default function FarmRecordsScreen() {
       void refresh();
     }, [refresh]),
   );
+
+  useEffect(() => {
+    if (params.addFarm === "1" && (canWrite || !liveApi)) {
+      setFarmOpen(true);
+    }
+  }, [params.addFarm, canWrite, liveApi]);
+
+  useEffect(() => {
+    if (typeof params.farmId === "string" && params.farmId && farms.some((f) => f.id === params.farmId)) {
+      setSelectedId(params.farmId);
+    }
+  }, [params.farmId, farms]);
 
   const farmTypeLabel = (value?: string) => {
     if (!value) return "";
@@ -200,7 +216,7 @@ export default function FarmRecordsScreen() {
     if (!ok) return;
     setError("");
     try {
-      await deleteUnit.mutateAsync(farmId);
+      await deleteMitraFarmById(farmId);
       if (selectedId === farmId) setSelectedId(null);
       await refresh();
       await trashQuery.refetch();
@@ -239,13 +255,32 @@ export default function FarmRecordsScreen() {
   };
 
   const createShed = async () => {
+    if (!userId || !selected) return;
     if (liveApi) {
-      // Backend units are flat — open the create-farm modal instead of nested sheds.
-      setShedOpen(false);
-      setFarmOpen(true);
+      if (!canWrite) {
+        setNote("Farm Mitra needs owner access to add sheds.");
+        return;
+      }
+      setSaving(true);
+      setNote("");
+      setError("");
+      try {
+        const next = await addMitraShedToFarm(selected.id, {
+          farm_type: farmType,
+          birds_placed: birds.trim() ? Number(birds) : undefined,
+        });
+        setFarms((current) => current.map((farm) => (farm.id === next.id ? next : farm)));
+        setSelectedId(next.id);
+        setBirds("");
+        setShedOpen(false);
+      } catch (err) {
+        setError(formatMitraUserMessage(err, t));
+      } finally {
+        setSaving(false);
+      }
       return;
     }
-    if (!userId || !selected || !shedName.trim() || !birds.trim()) {
+    if (!shedName.trim() || !birds.trim()) {
       setNote("Enter the shed name and number of birds.");
       return;
     }
@@ -266,13 +301,15 @@ export default function FarmRecordsScreen() {
     setShedOpen(false);
   };
 
-  const openRecordBook = (farm: SavedFarm) => {
-    const shed = farm.sheds[0];
+  const openRecordBook = (farm: SavedFarm, shedId?: string) => {
+    const shed = shedId ? farm.sheds.find((s) => s.id === shedId) : farm.sheds[0];
     if (!shed) return;
     router.push(
       `/(tabs)/(farm)/shed-book?farmId=${encodeURIComponent(farm.id)}&shedId=${encodeURIComponent(shed.id)}` as Href,
     );
   };
+
+  const billingUnitId = selected?.sheds[0]?.id;
 
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
@@ -283,9 +320,7 @@ export default function FarmRecordsScreen() {
             subtitle={
               isCustomer
                 ? "Farm management tools are available to Poultry Owner accounts."
-                : liveApi
-                  ? "Your farm units sync with Farm Mitra on the server."
-                  : "Each farm can hold more than one shed."
+                : "Each farm can hold more than one shed."
             }
             tone="green"
           />
@@ -308,8 +343,8 @@ export default function FarmRecordsScreen() {
                 icon="receipt-outline"
                 onPress={() =>
                   router.push(
-                    (selected
-                      ? `/(tabs)/(farm)/billing?unitId=${encodeURIComponent(selected.id)}`
+                    (billingUnitId
+                      ? `/(tabs)/(farm)/billing?unitId=${encodeURIComponent(billingUnitId)}`
                       : "/(tabs)/(farm)/billing") as Href,
                   )
                 }
@@ -320,11 +355,12 @@ export default function FarmRecordsScreen() {
               <View style={{ flexDirection: "row", alignItems: "center", marginTop: 22, marginBottom: 12 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {liveApi ? t("Farm units") : t("Farms")}
+                    {t("Farms")}
                   </Text>
                   {liveApi ? (
                     <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                      {n(farms.length)} / {n(maxUnits)} {t("units")}
+                      {n(farms.length)} {t("farms")} · {n(farms.reduce((sum, f) => sum + f.sheds.length, 0))} /{" "}
+                      {n(maxUnits)} {t("sheds")}
                     </Text>
                   ) : null}
                 </View>
@@ -380,17 +416,13 @@ export default function FarmRecordsScreen() {
               <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
                 {farms.map((farm) => {
                   const active = farm.id === selected?.id;
-                  const shed = farm.sheds[0];
-                  const typeLabel = farmTypeLabel(farm.farmType || shed?.name);
+                  const typeLabel = farmTypeLabel(farm.farmType);
                   return (
                     <View key={farm.id} style={{ width: columns === 1 ? "100%" : "50%", padding: 6 }}>
                       <Pressable
                         accessibilityRole="button"
                         accessibilityState={{ selected: active }}
-                        onPress={() => {
-                          setSelectedId(farm.id);
-                          if (liveApi) openRecordBook(farm);
-                        }}
+                        onPress={() => setSelectedId(farm.id)}
                         style={{
                           minHeight: 92,
                           flexDirection: "row",
@@ -408,13 +440,7 @@ export default function FarmRecordsScreen() {
                             {farm.name}
                           </Text>
                           <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                            {[
-                              typeLabel,
-                              farm.place || t("No place set"),
-                              liveApi
-                                ? `${n(shed?.flockBook?.dailyRecords?.length ?? 0)} ${t("days")}`
-                                : `${n(farm.sheds.length)} ${t("Sheds")}`,
-                            ]
+                            {[typeLabel, farm.place || t("No place set"), `${n(farm.sheds.length)} ${t("Sheds")}`]
                               .filter(Boolean)
                               .join(" · ")}
                           </Text>
@@ -445,29 +471,34 @@ export default function FarmRecordsScreen() {
                 })}
               </View>
 
-              {selected && !liveApi ? (
+              {selected ? (
                 <View style={{ marginTop: 18 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 12 }}>
-                    <Text style={{ flex: 1, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 12, gap: 8 }}>
+                    <Text style={{ flex: 1, minWidth: 0, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
                       {selected.name}
                     </Text>
-                    <Pressable
-                      accessibilityLabel={t("Add shed")}
-                      onPress={() => setShedOpen(true)}
-                      style={{
-                        minHeight: 40,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        borderRadius: 12,
-                        backgroundColor: isDark ? colors.headerBg : "#0B2A5B",
-                        paddingHorizontal: 12,
-                      }}
-                    >
-                      <Ionicons color="#FFFFFF" name="add" size={18} />
-                      <Text style={{ marginLeft: 4, color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                        {t("Add shed")}
-                      </Text>
-                    </Pressable>
+                    {canWrite || !liveApi ? (
+                      <Pressable
+                        accessibilityLabel={t("Add shed")}
+                        onPress={() => {
+                          setNote("");
+                          setShedOpen(true);
+                        }}
+                        style={{
+                          minHeight: 40,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          borderRadius: 12,
+                          backgroundColor: isDark ? colors.headerBg : "#0B2A5B",
+                          paddingHorizontal: 12,
+                        }}
+                      >
+                        <Ionicons color="#FFFFFF" name="add" size={18} />
+                        <Text style={{ marginLeft: 4, color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                          {t("Add shed")}
+                        </Text>
+                      </Pressable>
+                    ) : null}
                   </View>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
                     {selected.sheds.map((shed) => (
@@ -476,11 +507,7 @@ export default function FarmRecordsScreen() {
                         style={{ width: columns === 3 ? "33.333%" : columns === 2 ? "50%" : "100%", padding: 6 }}
                       >
                         <Pressable
-                          onPress={() =>
-                            router.push(
-                              `/(tabs)/(farm)/shed-book?farmId=${encodeURIComponent(selected.id)}&shedId=${encodeURIComponent(shed.id)}` as Href,
-                            )
-                          }
+                          onPress={() => openRecordBook(selected, shed.id)}
                           style={{
                             borderRadius: 18,
                             backgroundColor: colors.card,
@@ -494,49 +521,18 @@ export default function FarmRecordsScreen() {
                             {shed.name}
                           </Text>
                           <Text style={{ marginTop: 4, color: "#15803D", fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>
-                            {n(shed.birds)} {t("Live birds")}
+                            {n(shed.birds || "0")} {t("Live birds")}
                           </Text>
                           <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
-                            {t("Open record book")} · {n(shed.flockBook?.dailyRecords?.length ?? 0)} {t("days")}
+                            {t("Open record book")}
+                            {liveApi && selected.farmType
+                              ? ` · ${farmTypeLabel(selected.farmType)} · ${t(recordBookSubtitleKey((selected.farmType as FarmUnitType) || "layer"))}`
+                              : ` · ${n(shed.flockBook?.dailyRecords?.length ?? 0)} ${t("days")}`}
                           </Text>
                         </Pressable>
                       </View>
                     ))}
                   </View>
-                </View>
-              ) : null}
-
-              {selected && liveApi ? (
-                <View style={{ marginTop: 18 }}>
-                  <Pressable
-                    onPress={() => openRecordBook(selected)}
-                    style={{
-                      borderRadius: 18,
-                      backgroundColor: colors.card,
-                      borderWidth: 1,
-                      borderColor: colors.line,
-                      padding: 16,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                    }}
-                  >
-                    <PictureSymbol name="chicken" size={56} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
-                        {t("Open record book")}
-                      </Text>
-                      <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                        {selected.name}
-                        {selected.farmType ? ` · ${farmTypeLabel(selected.farmType)}` : ""}
-                        {" · "}
-                        {t(recordBookSubtitleKey((selected.farmType as FarmUnitType) || "layer"))}
-                        {" · "}
-                        {n(selected.sheds[0]?.flockBook?.dailyRecords?.length ?? 0)} {t("days")}
-                      </Text>
-                    </View>
-                    <Ionicons color={colors.muted} name="chevron-forward" size={20} />
-                  </Pressable>
                 </View>
               ) : null}
 
@@ -608,13 +604,13 @@ export default function FarmRecordsScreen() {
         </View>
       </ScrollView>
 
-      <FormModal onClose={() => setFarmOpen(false)} title={liveApi ? t("Add farm unit") : t("Add a farm")} visible={farmOpen}>
+      <FormModal onClose={() => setFarmOpen(false)} title={t("Add a farm")} visible={farmOpen}>
         <View style={{ gap: 10 }}>
           <TextInput onChangeText={setFarmName} placeholder={t("Farm name")} placeholderTextColor="#94A3B8" style={fieldStyle} value={farmName} />
           <FarmUnitTypeSelect options={typeOptions} value={farmType} onChange={setFarmType} />
           {liveApi ? (
             <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-              {t("Up to")} {n(maxUnits)} {t("farm units per account")}
+              {t("Creates Shed 1 automatically")} · {t("Up to")} {n(maxUnits)} {t("sheds per account")}
             </Text>
           ) : null}
           {liveApi ? (
@@ -693,18 +689,52 @@ export default function FarmRecordsScreen() {
         </View>
       </FormModal>
 
-      <FormModal onClose={() => setShedOpen(false)} title="Add shed" visible={shedOpen}>
+      <FormModal onClose={() => setShedOpen(false)} title={t("Add shed")} visible={shedOpen}>
         <View style={{ gap: 10 }}>
-          <TextInput onChangeText={setShedName} placeholder={t("Shed name")} placeholderTextColor="#94A3B8" style={fieldStyle} value={shedName} />
-          <TextInput keyboardType="number-pad" onChangeText={setBirds} placeholder={t("Number of birds")} placeholderTextColor="#94A3B8" style={fieldStyle} value={birds} />
-          <TextInput onChangeText={setAge} placeholder={t("Age")} placeholderTextColor="#94A3B8" style={fieldStyle} value={age} />
-          <TextInput onChangeText={setEggs} placeholder={t("Egg count")} placeholderTextColor="#94A3B8" style={fieldStyle} value={eggs} />
+          {liveApi ? (
+            <>
+              <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                {t("Name is assigned automatically")} (Shed {n((selected?.sheds.length ?? 0) + 1)})
+              </Text>
+              <FarmUnitTypeSelect options={typeOptions} value={farmType} onChange={setFarmType} />
+              <TextInput
+                keyboardType="number-pad"
+                onChangeText={setBirds}
+                placeholder={t("Number of birds")}
+                placeholderTextColor="#94A3B8"
+                style={fieldStyle}
+                value={birds}
+              />
+            </>
+          ) : (
+            <>
+              <TextInput onChangeText={setShedName} placeholder={t("Shed name")} placeholderTextColor="#94A3B8" style={fieldStyle} value={shedName} />
+              <TextInput keyboardType="number-pad" onChangeText={setBirds} placeholder={t("Number of birds")} placeholderTextColor="#94A3B8" style={fieldStyle} value={birds} />
+              <TextInput onChangeText={setAge} placeholder={t("Age")} placeholderTextColor="#94A3B8" style={fieldStyle} value={age} />
+              <TextInput onChangeText={setEggs} placeholder={t("Egg count")} placeholderTextColor="#94A3B8" style={fieldStyle} value={eggs} />
+            </>
+          )}
           {note ? <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(note)}</Text> : null}
+          {error && shedOpen ? (
+            <StatusBanner message={error} onDismiss={() => setError("")} variant="error" />
+          ) : null}
           <Pressable
             onPress={() => void createShed()}
-            style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: "#15803D" }}
+            disabled={saving}
+            style={{
+              minHeight: 48,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 12,
+              backgroundColor: "#15803D",
+              opacity: saving ? 0.7 : 1,
+            }}
           >
-            <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save shed")}</Text>
+            {saving ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save shed")}</Text>
+            )}
           </Pressable>
         </View>
       </FormModal>

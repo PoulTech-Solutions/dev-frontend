@@ -15,6 +15,7 @@ export type FarmUnitType =
 
 export interface FarmUnit {
   id: string;
+  farm_id: string;
   name: string;
   farm_type: FarmUnitType;
   contact_phone: string;
@@ -38,6 +39,29 @@ export interface FarmUnitListResponse {
   max_units: number;
 }
 
+export interface MitraFarm {
+  id: string;
+  name: string;
+  contact_phone: string;
+  state: string;
+  district: string;
+  tehsil?: string | null;
+  village_city?: string | null;
+  pincode?: string | null;
+  address_line1?: string | null;
+  notes?: string | null;
+  created_at: string;
+  updated_at: string;
+  sheds: FarmUnit[];
+  shed_count: number;
+}
+
+export interface MitraFarmListResponse {
+  items: MitraFarm[];
+  total: number;
+  max_units: number;
+}
+
 export interface FarmUnitCreateRequest {
   name: string;
   farm_type: FarmUnitType;
@@ -54,7 +78,19 @@ export interface FarmUnitCreateRequest {
   proprietor?: string | null;
 }
 
-export type FarmUnitUpdateRequest = Partial<Omit<FarmUnitCreateRequest, "farm_type">>;
+export type FarmCreateRequest = FarmUnitCreateRequest;
+
+export interface ShedCreateRequest {
+  farm_type: FarmUnitType;
+  hatch_date?: string | null;
+  birds_placed?: number | null;
+  proprietor?: string | null;
+  notes?: string | null;
+}
+
+export type FarmUnitUpdateRequest = Partial<
+  Omit<FarmUnitCreateRequest, "farm_type" | "name">
+>;
 
 export interface MitraDailyRecord {
   id: string;
@@ -201,19 +237,39 @@ export interface FarmUnitTrashListResponse {
 }
 
 export interface MitraDashboardFarmCard {
-  unit_id: string;
-  unit_name: string;
-  farm_type: string;
+  farm_id: string;
+  farm_name: string;
+  shed_count: number;
+  primary_unit_id?: string | null;
+  unit_id?: string | null;
+  unit_name?: string | null;
+  farm_type?: string | null;
   state?: string | null;
   district?: string | null;
-  income_inr: number | string;
-  expenses_inr: number | string;
-  profit_inr: number | string;
-  to_receive_inr: number | string;
-  to_pay_inr: number | string;
-  units_sold: number | string;
-  sale_count: number;
-  expense_count: number;
+  income_inr?: number | string;
+  expenses_inr?: number | string;
+  profit_inr?: number | string;
+  to_receive_inr?: number | string;
+  to_pay_inr?: number | string;
+  units_sold?: number | string;
+  sale_count?: number;
+  expense_count?: number;
+}
+
+export interface MitraDashboardShedCard {
+  farm_id: string;
+  farm_name: string;
+  unit_id: string;
+  shed_name: string;
+  breed: string;
+  flock_size: number;
+  cumulative_mortality: number;
+  current_age_days?: number | null;
+  current_production: number;
+  hatch_date?: string | null;
+  chicks_received?: number | null;
+  place?: string | null;
+  record_days: number;
 }
 
 export interface MitraDashboardRecentSale {
@@ -249,6 +305,7 @@ export interface MitraDashboardResponse {
   to_date: string | null;
   totals: MitraDashboardTotals;
   farms: MitraDashboardFarmCard[];
+  sheds?: MitraDashboardShedCard[];
   recent_sales: MitraDashboardRecentSale[];
 }
 
@@ -335,6 +392,30 @@ export async function fetchMitraDashboard(params?: {
   recent_limit?: number;
 }): Promise<MitraDashboardResponse> {
   const { data } = await api.get<MitraDashboardResponse>("/mitra/dashboard", { params });
+  return data;
+}
+
+export async function listMitraFarms(): Promise<MitraFarmListResponse> {
+  const { data } = await api.get<MitraFarmListResponse>("/mitra/farms");
+  return data;
+}
+
+export async function getMitraFarm(farmId: string): Promise<MitraFarm> {
+  const { data } = await api.get<MitraFarm>(`/mitra/farms/${farmId}`);
+  return data;
+}
+
+export async function createMitraFarm(body: FarmCreateRequest): Promise<MitraFarm> {
+  const { data } = await api.post<MitraFarm>("/mitra/farms", body);
+  return data;
+}
+
+export async function deleteMitraFarm(farmId: string): Promise<void> {
+  await api.delete(`/mitra/farms/${farmId}`);
+}
+
+export async function addMitraShed(farmId: string, body: ShedCreateRequest): Promise<FarmUnit> {
+  const { data } = await api.post<FarmUnit>(`/mitra/farms/${farmId}/sheds`, body);
   return data;
 }
 

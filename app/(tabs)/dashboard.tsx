@@ -678,10 +678,10 @@ export default function DashboardScreen() {
                               textTransform: "uppercase",
                             }}
                           >
-                            {t("Farm performance")}
+                            {t("Farm records")}
                           </Text>
                           <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 11, lineHeight: 16 }}>
-                            {t("Income, expenses, and sales from your Mitra billing.")}
+                            {t("Shed flock summary — open Details for the record book.")}
                           </Text>
                         </View>
                         <Pressable
@@ -698,13 +698,14 @@ export default function DashboardScreen() {
                           }}
                         >
                           <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
-                            {t("Flock records")}
+                            {t("My Farm")}
                           </Text>
                         </Pressable>
                       </View>
                       <OwnerMitraDashboardPanel
                         error={mitraDashboardQuery.error}
                         farms={mitraDashboardQuery.data?.farms ?? []}
+                        sheds={mitraDashboardQuery.data?.sheds ?? []}
                         isError={mitraDashboardQuery.isError}
                         isLoading={mitraDashboardQuery.isLoading}
                         recentSales={mitraDashboardQuery.data?.recent_sales ?? []}

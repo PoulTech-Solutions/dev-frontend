@@ -40,7 +40,14 @@ export async function shareFarmRecordPdf(uri: string, title: string): Promise<vo
   });
 }
 
-export async function shareFarmRecordOnWhatsApp(uri: string, message: string): Promise<void> {
+export type FarmRecordShareResult = {
+  mode: "file" | "download";
+};
+
+export async function shareFarmRecordOnWhatsApp(
+  uri: string,
+  message: string,
+): Promise<FarmRecordShareResult> {
   const encoded = encodeURIComponent(message);
   const appUrl = `whatsapp://send?text=${encoded}`;
   const webUrl = `https://wa.me/?text=${encoded}`;
@@ -52,7 +59,7 @@ export async function shareFarmRecordOnWhatsApp(uri: string, message: string): P
         UTI: "com.adobe.pdf",
         dialogTitle: "Share farm record on WhatsApp",
       });
-      return;
+      return { mode: "file" };
     }
   } catch (error) {
     console.error("Could not share farm record PDF file.", error);
@@ -60,4 +67,5 @@ export async function shareFarmRecordOnWhatsApp(uri: string, message: string): P
 
   const canOpenApp = await Linking.canOpenURL(appUrl);
   await Linking.openURL(canOpenApp ? appUrl : webUrl);
+  return { mode: "download" };
 }

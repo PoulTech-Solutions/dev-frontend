@@ -57,6 +57,7 @@ import {
   formatMetaCell,
   phaseBannerTitle,
   phaseMetaItems,
+  summarizeGroupCells,
   weekRangeLabel,
   type SheetColumn,
 } from "../../../utils/farmRecordSheet";
@@ -176,7 +177,8 @@ export default function ShedBookScreen() {
   const { t, n } = useLanguage();
   const userId = useAuthStore((state) => state.user?.id);
   const liveApi = useLiveMarketApiEnabled();
-  const unitId = params.farmId || params.shedId || "";
+  // Live Mitra: shedId is the unit id; farmId is the parent farm.
+  const unitId = params.shedId || params.farmId || "";
   const [farm, setFarm] = useState<SavedFarm | null>(null);
   const [shed, setShed] = useState<SavedShed | null>(null);
   const [entryOpen, setEntryOpen] = useState(false);
@@ -237,7 +239,7 @@ export default function ShedBookScreen() {
     if (!userId || !params.farmId || !params.shedId) return;
     try {
       if (liveApi) {
-        const found = await loadMitraFarmShed(params.farmId);
+        const found = await loadMitraFarmShed(params.shedId);
         setFarm(found?.farm ?? null);
         setShed(found?.shed ?? null);
         return;
@@ -536,10 +538,17 @@ export default function ShedBookScreen() {
         place: farm.place,
         book,
       });
-      await shareFarmRecordOnWhatsApp(
+      const result = await shareFarmRecordOnWhatsApp(
         uri,
         `Farm Mitra record · ${farm.name} / ${shed.name}\nHatch: ${book.hatchDate} · Records: ${records.length}`,
       );
+      if (result.mode === "download") {
+        setMessage(
+          t(
+            "PDF downloaded. In WhatsApp, tap the attach (+) icon and choose the farm-mitra-shed-record.pdf file.",
+          ),
+        );
+      }
     } catch (error) {
       console.error("Could not share shed record PDF.", error);
       Alert.alert(t("Unable to share"), formatApiUserMessage(error, t, { fallback: t("Please try again.") }));
@@ -720,6 +729,46 @@ export default function ShedBookScreen() {
     );
   };
 
+  const renderGroupSummaryRow = (
+    group: { key: string; label: string; items: ShedDailyRecord[] },
+    cols: SheetColumn[],
+  ) => {
+    if (!group.items.length) return null;
+    const summaryLabel =
+      collapseMode === "week"
+        ? `${t("Week")} ${group.key.replace("week-", "")} ${t("total")}`
+        : `${group.label} ${t("total")}`;
+    const cells = summarizeGroupCells(group.items, cols, {
+      label: summaryLabel,
+      mode: collapseMode,
+    });
+    return (
+      <View
+        key={`${group.key}-summary`}
+        accessibilityLabel={summaryLabel}
+        style={{
+          flexDirection: "row",
+          borderBottomWidth: 1.5,
+          borderBottomColor: SHEET_COLORS.grid,
+          backgroundColor: "#DCFCE7",
+        }}
+      >
+        {cols.map((col) => (
+          <GridCell
+            key={col.key}
+            align={col.key === "date" || col.key === "remark" ? "left" : col.align}
+            background="#BBF7D0"
+            color="#14532D"
+            header
+            width={col.width}
+          >
+            {cells[col.key] ?? "—"}
+          </GridCell>
+        ))}
+      </View>
+    );
+  };
+
   const renderPhaseSheet = (
     phaseId: LayerPhaseId,
     sheet: "growing" | "laying",
@@ -818,6 +867,8 @@ export default function ShedBookScreen() {
                         return node;
                       })
                     : null}
+                  {/* Week / month consumed totals — always after the block (client sketch). */}
+                  {renderGroupSummaryRow(group, cols)}
                 </View>
               );
             })}

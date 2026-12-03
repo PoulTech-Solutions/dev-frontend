@@ -127,6 +127,115 @@ export function displayCell(record: ShedDailyRecord, key: SheetColKey): string {
   return value;
 }
 
+function typeNum(record: ShedDailyRecord, field: string): number {
+  const raw = record.typeData?.[field];
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
+  if (typeof raw === "string" && raw.trim()) {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+/**
+ * Totals / averages for a week or month block (client flock-book summary row).
+ * Sums consumed quantities; averages feed/bird and lay %; ending flock size.
+ */
+export function summarizeGroupCells(
+  items: ShedDailyRecord[],
+  cols: SheetColumn[],
+  opts: { label: string; mode: "week" | "month" },
+): Record<string, string> {
+  const days = items.length;
+  const sumMort = items.reduce((s, r) => s + (r.mortality || 0), 0);
+  const sumFeed = items.reduce((s, r) => s + (r.feedKg || 0), 0);
+  const sumFpb = items.reduce((s, r) => s + (r.feedPerBirdG || 0), 0);
+  const sumEggs = items.reduce((s, r) => s + (r.eggNumbers || 0), 0);
+  const sumTrays = items.reduce((s, r) => s + (r.eggTrays || 0), 0);
+  const sumCulls = items.reduce((s, r) => s + typeNum(r, "culls_removed"), 0);
+  const avgLay =
+    days > 0 ? items.reduce((s, r) => s + (r.layPercent || 0), 0) / days : 0;
+  const avgFpb = days > 0 ? sumFpb / days : 0;
+  const last = items[items.length - 1];
+  const first = items[0];
+  const dayRange =
+    first && last
+      ? first.dayNumber === last.dayNumber
+        ? String(first.dayNumber)
+        : `${first.dayNumber}–${last.dayNumber}`
+      : "";
+
+  const out: Record<string, string> = {};
+  for (const col of cols) {
+    const key = col.key;
+    if (key === "date") {
+      out[key] = opts.label;
+      continue;
+    }
+    if (key === "day") {
+      out[key] = dayRange;
+      continue;
+    }
+    if (key === "flock") {
+      out[key] = last ? String(last.flockSize) : "—";
+      continue;
+    }
+    if (key === "mort") {
+      out[key] = String(sumMort);
+      continue;
+    }
+    if (key === "feed") {
+      out[key] = formatNumber(sumFeed, 2);
+      continue;
+    }
+    if (key === "fpb") {
+      out[key] = formatNumber(avgFpb, 2);
+      continue;
+    }
+    if (key === "eggs") {
+      out[key] = String(sumEggs);
+      continue;
+    }
+    if (key === "trays") {
+      out[key] = formatNumber(sumTrays, 2);
+      continue;
+    }
+    if (key === "pct") {
+      out[key] = formatNumber(avgLay, 2);
+      continue;
+    }
+    if (key === "remark") {
+      out[key] =
+        opts.mode === "week"
+          ? `Week total · feed ${formatNumber(sumFeed, 1)} kg · mort ${sumMort}`
+          : `Month total · feed ${formatNumber(sumFeed, 1)} kg · mort ${sumMort}`;
+      continue;
+    }
+    if (key === "ops" || key === "med") {
+      out[key] = "—";
+      continue;
+    }
+    if (key.startsWith("type:")) {
+      const field = key.slice(5);
+      if (field === "culls_removed") {
+        out[key] = String(sumCulls);
+        continue;
+      }
+      const sum = items.reduce((s, r) => s + typeNum(r, field), 0);
+      const isPct = field.includes("pct") || field.includes("percent");
+      const isAvg = field.includes("avg") || field.includes("weight") || isPct || field === "fcr";
+      if (isAvg) {
+        out[key] = days ? formatNumber(sum / days, 2) : "—";
+      } else {
+        out[key] = Number.isInteger(sum) ? String(sum) : formatNumber(sum, 2);
+      }
+      continue;
+    }
+    out[key] = "—";
+  }
+  return out;
+}
+
 export interface PhaseMetaItem {
   label: string;
   value: string;
