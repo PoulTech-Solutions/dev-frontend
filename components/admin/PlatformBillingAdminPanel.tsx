@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   useAdminBillingPlans,
   useAdminBillingSetting,
@@ -327,6 +327,12 @@ export function PlatformBillingAdminPanel() {
           })}
       </View>
 
+      <ScrollView
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+        style={{ maxHeight: 420 }}
+        contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
+      >
       {tab === "subscribers" ? (
         <View style={{ gap: 8 }}>
           {subsQuery.isLoading ? <ActivityIndicator color={colors.ink} /> : null}
@@ -1002,6 +1008,7 @@ export function PlatformBillingAdminPanel() {
           ) : null}
         </View>
       ) : null}
+      </ScrollView>
     </View>
   );
 }

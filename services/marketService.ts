@@ -309,6 +309,34 @@ export async function fetchPoultryRates(
   return data;
 }
 
+export interface RawMaterialRateItem {
+  id: string;
+  name: string;
+  group: "energy" | "fiber" | "protein";
+  price: string;
+  unit: "kg";
+  updated_at?: string | null;
+}
+
+export interface RawMaterialRateListResponse {
+  currency: "INR";
+  unit: "kg";
+  groups: { id: "energy" | "fiber" | "protein"; title: string }[];
+  items: RawMaterialRateItem[];
+}
+
+export async function fetchRawMaterialRates(): Promise<RawMaterialRateListResponse> {
+  const { data } = await api.get<RawMaterialRateListResponse>("/market/raw-materials");
+  return data;
+}
+
+export async function updateRawMaterialRate(id: string, price: number): Promise<RawMaterialRateItem> {
+  const { data } = await api.put<RawMaterialRateItem>(`/market/admin/raw-materials/${encodeURIComponent(id)}`, {
+    price: price.toFixed(2),
+  });
+  return data;
+}
+
 export async function upsertPoultryRates(
   body: ManualPoultryRateUpsertRequest,
 ): Promise<ManualPoultryRateUpsertResponse> {

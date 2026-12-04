@@ -1,5 +1,6 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import {
   useAdminUsers,
   useConfirmInternalUser,
@@ -16,9 +17,9 @@ import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
 import { canManageAdmins, canManageStaff } from "../../utils/permissions";
 import type { AdminUserItem, InternalRole } from "../../services/adminService";
-import { isAdminUserItem } from "../../hooks/useAdminUsers";
-import { isOtpEnabled } from "../../utils/apiConfig";
 import { FormModal } from "../ui/FormModal";
+import { useAdminSubscribers } from "../../hooks/usePlatformBilling";
+import { formatPaiseInr, type SubscriberListItem } from "../../services/platformBillingService";
 
 const REGULAR = "Poppins_400Regular";
 const SEMIBOLD = "Poppins_600SemiBold";
@@ -35,6 +36,17 @@ const ROLE_GROUP_ORDER = [
   "user",
 ] as const;
 
+function formatWhen(value: string | null) {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
+
+function placeLine(row: AdminUserItem) {
+  return [row.village_city, row.tehsil, row.district, row.state, row.pincode].filter(Boolean).join(", ");
+}
+
 function displayName(row: AdminUserItem) {
   const name = `${row.first_name ?? ""} ${row.last_name ?? ""}`.trim();
   if (name) return name;
@@ -42,47 +54,8 @@ function displayName(row: AdminUserItem) {
   return local || "User";
 }
 
-function Tag({
-  label,
-  tone,
-}: {
-  label: string;
-  tone: "green" | "amber" | "slate" | "blue" | "red";
-}) {
-  const palette = {
-    green: { bg: "#F0FDF4", border: "#BBF7D0", text: "#15803D" },
-    amber: { bg: "#FFFBEB", border: "#FDE68A", text: "#B45309" },
-    slate: { bg: "#F8FAFC", border: "#E2E8F0", text: "#475569" },
-    blue: { bg: "#EFF6FF", border: "#BFDBFE", text: "#1D4ED8" },
-    red: { bg: "#FEF2F2", border: "#FECACA", text: "#B91C1C" },
-  }[tone];
-
-  return (
-    <View
-      style={{
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: palette.border,
-        backgroundColor: palette.bg,
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-      }}
-    >
-      <Text style={{ color: palette.text, fontFamily: SEMIBOLD, fontSize: 10 }}>{label}</Text>
-    </View>
-  );
-}
-
 function normalizeRoleKey(role: string) {
   return role.trim().toLowerCase() || "other";
-}
-
-function roleTone(role: string): "blue" | "slate" | "green" {
-  const r = normalizeRoleKey(role);
-  if (r === "admin" || r === "super_admin") return "blue";
-  if (r === "staff") return "green";
-  if (r === "farm_owner") return "blue";
-  return "slate";
 }
 
 function roleLabel(role: string, t: (s: string) => string) {
@@ -145,6 +118,8 @@ export function InternalUsersPanel({
   const [masked, setMasked] = useState("");
   const [hint, setHint] = useState("");
   const [selectedRole, setSelectedRole] = useState<string | null>(null);
+  const [selectedUser, setSelectedUser] = useState<AdminUserItem | null>(null);
+  const subscribersQuery = useAdminSubscribers();
 
   const fieldStyle = {
     borderWidth: 1,
@@ -192,16 +167,6 @@ export function InternalUsersPanel({
       },
       {
         onSuccess: (challenge) => {
-          if (isAdminUserItem(challenge)) {
-            resetForm();
-            onCreateOpenChange?.(false);
-            return;
-          }
-          if (!isOtpEnabled()) {
-            resetForm();
-            onCreateOpenChange?.(false);
-            return;
-          }
           setOtpSessionId(challenge.otp_session_id);
           setMasked(challenge.masked_destination ?? email.trim());
           setHint(challenge.hint ?? "");
@@ -246,6 +211,10 @@ export function InternalUsersPanel({
       ? selectedRole
       : (roleGroups[0]?.roleKey ?? null);
   const activeGroup = roleGroups.find((g) => g.roleKey === activeRole) ?? null;
+  const planFor = (userId: string): SubscriberListItem | null => {
+    const rows = (subscribersQuery.data?.items ?? []).filter((item) => item.user_id === userId);
+    return rows.find((item) => /active/i.test(item.status)) ?? rows[0] ?? null;
+  };
 
   useEffect(() => {
     if (!roleGroups.length) {
@@ -350,44 +319,68 @@ export function InternalUsersPanel({
                 </Text>
               </Text>
 
+              <ScrollView
+                nestedScrollEnabled
+                showsVerticalScrollIndicator
+                style={{ maxHeight: 420, width: "100%" }}
+                contentContainerStyle={{ width: "100%", flexDirection: "row", flexWrap: "wrap", gap: 14, paddingBottom: 8 }}
+              >
               {activeGroup.items.map((row) => (
                 <View
                   key={row.user_id}
                   style={{
-                    flexDirection: "row",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: 12,
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    flexBasis: "22%",
+                    minWidth: 180,
+                    maxWidth: "25%",
                     borderWidth: 1,
                     borderColor: colors.line,
-                    borderRadius: 12,
+                    borderRadius: 14,
                     backgroundColor: "#FFFFFF",
                     paddingHorizontal: 14,
-                    paddingVertical: 12,
+                    paddingVertical: 14,
+                    gap: 12,
+                    justifyContent: "space-between",
                   }}
                 >
-                  <View style={{ flex: 1, minWidth: 160, gap: 4 }}>
-                    <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 14 }} numberOfLines={1}>
-                      {displayName(row)}
-                    </Text>
-                    <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }} numberOfLines={1}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`${t("User details")} ${displayName(row)}`}
+                    onPress={() => setSelectedUser(row)}
+                    style={{ gap: 6 }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <View
+                        accessibilityLabel={row.is_active ? t("Active") : t("Deactivated")}
+                        style={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: 5,
+                          backgroundColor: row.is_active ? "#16A34A" : "#DC2626",
+                        }}
+                      />
+                      <Text style={{ flex: 1, color: colors.ink, fontFamily: BOLD, fontSize: 14 }} numberOfLines={1}>
+                        {displayName(row)}
+                      </Text>
+                      <Ionicons color={colors.muted} name="chevron-forward" size={16} />
+                    </View>
+                    <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>
                       {row.email}
                     </Text>
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                      <Tag label={roleLabel(row.role, t)} tone={roleTone(row.role)} />
-                      <Tag
-                        label={row.is_email_verified ? t("Verified") : t("Not verified")}
-                        tone={row.is_email_verified ? "green" : "amber"}
-                      />
-                      <Tag
-                        label={row.is_active ? t("Active") : t("Deactivated")}
-                        tone={row.is_active ? "green" : "red"}
-                      />
-                    </View>
-                  </View>
+                    <Text
+                      style={{
+                        color: row.is_email_verified ? "#15803D" : "#B45309",
+                        fontFamily: SEMIBOLD,
+                        fontSize: 11,
+                      }}
+                    >
+                      {row.is_email_verified ? t("Verified") : t("Not verified")}
+                    </Text>
+                  </Pressable>
 
                   {canCreateAndManage ? (
-                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginLeft: "auto" }}>
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
                       <Pressable
                         accessibilityRole="button"
                         onPress={() =>
@@ -398,8 +391,8 @@ export function InternalUsersPanel({
                           backgroundColor: "#EFF6FF",
                           borderWidth: 1,
                           borderColor: "#BFDBFE",
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
                         }}
                       >
                         <Text style={{ color: "#1D4ED8", fontFamily: SEMIBOLD, fontSize: 12 }}>
@@ -414,8 +407,8 @@ export function InternalUsersPanel({
                           backgroundColor: "#FEF2F2",
                           borderWidth: 1,
                           borderColor: "#FECACA",
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
+                          paddingHorizontal: 10,
+                          paddingVertical: 7,
                         }}
                       >
                         <Text style={{ color: "#B91C1C", fontFamily: SEMIBOLD, fontSize: 12 }}>
@@ -426,6 +419,7 @@ export function InternalUsersPanel({
                   ) : null}
                 </View>
               ))}
+              </ScrollView>
             </View>
           ) : null}
         </View>
@@ -545,18 +539,12 @@ export function InternalUsersPanel({
                 <ActivityIndicator color="#fff" />
               ) : (
                 <Text style={{ color: "#fff", fontFamily: SEMIBOLD, fontSize: 13 }}>
-                  {t(
-                    isOtpEnabled()
-                      ? otpSessionId
-                        ? "Send a new code"
-                        : "Send verification code"
-                      : "Create user",
-                  )}
+                  {t(otpSessionId ? "Send a new code" : "Send verification code")}
                 </Text>
               )}
             </Pressable>
 
-            {otpSessionId && isOtpEnabled() ? (
+            {otpSessionId ? (
               <View style={{ gap: 8 }}>
                 <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
                   {hint || t("Enter the 6-digit code sent to")} {masked}
@@ -608,6 +596,72 @@ export function InternalUsersPanel({
           </View>
         </FormModal>
       ) : null}
+
+      <FormModal
+        onClose={() => setSelectedUser(null)}
+        title="User details"
+        visible={selectedUser != null}
+      >
+        {selectedUser ? (
+          <UserDetailBody
+            plan={planFor(selectedUser.user_id)}
+            user={selectedUser}
+          />
+        ) : null}
+      </FormModal>
+    </View>
+  );
+}
+
+function UserDetailBody({ user, plan }: { user: AdminUserItem; plan: SubscriberListItem | null }) {
+  const { colors } = useAppTheme();
+  const { t } = useLanguage();
+  const place = placeLine(user);
+  const rows: { label: string; value: string }[] = [
+    { label: t("Email"), value: user.email },
+    { label: t("Mobile number"), value: user.phone || "—" },
+    { label: t("Role"), value: roleLabel(user.role, t) },
+    {
+      label: t("Plan"),
+      value: plan
+        ? `${plan.plan_name}${plan.amount_paise != null ? ` · ${formatPaiseInr(plan.amount_paise)}` : ""} · ${plan.status_label || plan.status}`
+        : t("No plan yet"),
+    },
+    { label: t("Account"), value: user.is_active ? t("Active") : t("Deactivated") },
+    { label: t("Email status"), value: user.is_email_verified ? t("Verified") : t("Not verified") },
+    { label: t("Location"), value: place || "—" },
+    { label: t("Address"), value: user.address_line1 || "—" },
+    { label: t("Joined"), value: formatWhen(user.created_at) },
+    { label: t("Last login"), value: formatWhen(user.last_login_at) },
+  ];
+
+  return (
+    <View style={{ gap: 10 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        <View
+          style={{
+            width: 10,
+            height: 10,
+            borderRadius: 5,
+            backgroundColor: user.is_active ? "#16A34A" : "#DC2626",
+          }}
+        />
+        <Text style={{ flex: 1, color: colors.ink, fontFamily: BOLD, fontSize: 16 }}>{displayName(user)}</Text>
+      </View>
+      {rows.map((row) => (
+        <View
+          key={row.label}
+          style={{
+            borderTopWidth: 1,
+            borderTopColor: colors.line,
+            paddingTop: 8,
+            gap: 2,
+          }}
+        >
+          <Text style={{ color: colors.muted, fontFamily: SEMIBOLD, fontSize: 10 }}>{row.label}</Text>
+          <Text style={{ color: colors.ink, fontFamily: REGULAR, fontSize: 13, lineHeight: 18 }}>{row.value}</Text>
+        </View>
+      ))}
     </View>
   );
 }

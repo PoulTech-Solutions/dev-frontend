@@ -2,7 +2,6 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import {
   confirmInternalUser,
   deleteInternalUser,
-  isAdminUserItem,
   listInternalUsers,
   setInternalUserActive,
   startInternalUser,
@@ -39,15 +38,8 @@ export function useStartInternalUser() {
       phone: string;
       role: InternalRole;
     }) => startInternalUser(body),
-    onSuccess: async (data) => {
-      if (isAdminUserItem(data)) {
-        await queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
-      }
-    },
   });
 }
-
-export { isAdminUserItem };
 
 export function useConfirmInternalUser() {
   const queryClient = useQueryClient();

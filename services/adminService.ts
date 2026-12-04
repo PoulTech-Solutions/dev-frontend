@@ -37,22 +37,6 @@ export async function listInternalUsers(params?: {
   return data;
 }
 
-export type InternalUserCreateStart =
-  | AdminUserItem
-  | {
-      otp_required?: boolean;
-      otp_session_id: string;
-      purpose: string;
-      expires_in?: number;
-      resend_after?: number;
-      masked_destination?: string;
-      hint?: string;
-    };
-
-export function isAdminUserItem(value: InternalUserCreateStart): value is AdminUserItem {
-  return typeof value === "object" && value !== null && "user_id" in value;
-}
-
 export async function startInternalUser(body: {
   email: string;
   password: string;
@@ -60,8 +44,15 @@ export async function startInternalUser(body: {
   last_name: string;
   phone: string;
   role: InternalRole;
-}): Promise<InternalUserCreateStart> {
-  const { data } = await api.post<InternalUserCreateStart>("/admin/users", body);
+}): Promise<{
+  otp_session_id: string;
+  purpose: string;
+  expires_in?: number;
+  resend_after?: number;
+  masked_destination?: string;
+  hint?: string;
+}> {
+  const { data } = await api.post("/admin/users", body);
   return data;
 }
 
@@ -101,6 +92,8 @@ export interface AdminDashboardSaleItem {
 }
 
 export interface AdminDashboardFarmCard {
+  farm_id?: string;
+  farm_name?: string;
   unit_id: string;
   unit_name: string;
   farm_type: string;
@@ -108,6 +101,7 @@ export interface AdminDashboardFarmCard {
   district?: string | null;
   owner_user_id: string;
   owner_email: string;
+  owner_name?: string;
   income_inr: number | string;
   expenses_inr: number | string;
   profit_inr: number | string;
@@ -121,6 +115,7 @@ export interface AdminDashboardFarmCard {
 
 export interface AdminDashboardTotals {
   farm_count: number;
+  shed_count?: number;
   owner_count: number;
   sale_count: number;
   expense_count: number;
@@ -137,6 +132,91 @@ export interface AdminDashboardResponse {
   to_date?: string | null;
   totals: AdminDashboardTotals;
   farms: AdminDashboardFarmCard[];
+}
+
+export type StaffTaskKind =
+  | "call_user"
+  | "raw_material_rate"
+  | "egg_rate"
+  | "broiler_rate"
+  | "cull_rate"
+  | "other";
+
+export interface StaffTaskItem {
+  id: string;
+  kind: string;
+  note: string;
+  subject: string | null;
+  created_at: string;
+  staff_user_id: string;
+  staff_name: string;
+  staff_email: string;
+}
+
+export interface StaffTaskListResponse {
+  items: StaffTaskItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface StaffTaskKindCount {
+  kind: string;
+  count: number;
+}
+
+export interface StaffTaskPersonSummary {
+  staff_user_id: string;
+  staff_name: string;
+  staff_email: string;
+  total: number;
+  by_kind: StaffTaskKindCount[];
+}
+
+export interface StaffTaskSummaryResponse {
+  people: StaffTaskPersonSummary[];
+  total: number;
+}
+
+export async function listStaffTasks(params?: {
+  limit?: number;
+  offset?: number;
+  staff_user_id?: string;
+  kind?: StaffTaskKind;
+  q?: string;
+}): Promise<StaffTaskListResponse> {
+  const { data } = await api.get<StaffTaskListResponse>("/admin/staff-tasks", { params });
+  return data;
+}
+
+export async function fetchStaffTaskSummary(): Promise<StaffTaskSummaryResponse> {
+  const { data } = await api.get<StaffTaskSummaryResponse>("/admin/staff-tasks/summary");
+  return data;
+}
+
+export interface StaffTaskTypeItem {
+  slug: string;
+  label: string;
+  is_builtin: boolean;
+}
+
+export async function listStaffTaskTypes(): Promise<StaffTaskTypeItem[]> {
+  const { data } = await api.get<StaffTaskTypeItem[]>("/admin/staff-task-types");
+  return data;
+}
+
+export async function createStaffTaskType(label: string): Promise<StaffTaskTypeItem> {
+  const { data } = await api.post<StaffTaskTypeItem>("/admin/staff-task-types", { label });
+  return data;
+}
+
+export async function createStaffTask(body: {
+  kind: string;
+  note: string;
+  subject?: string | null;
+}): Promise<StaffTaskItem> {
+  const { data } = await api.post<StaffTaskItem>("/admin/staff-tasks", body);
+  return data;
 }
 
 export async function fetchAdminDashboard(params?: {

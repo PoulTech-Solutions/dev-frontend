@@ -34,8 +34,10 @@ import {
   type RateWindow,
 } from "../../store/useAdminDemoStore";
 import { useAuthStore } from "../../store/useAuthStore";
-import { DEMO_PRODUCTS, DEMO_RAW_MATERIALS } from "../../utils/demoData";
+import { useRawMaterialRateStore } from "../../store/useRawMaterialRateStore";
+import { DEMO_PRODUCTS } from "../../utils/demoData";
 import { firstName } from "../../utils/displayName";
+import { RAW_MATERIAL_GROUPS } from "../../utils/rawMaterials";
 import { useLanguage } from "../../utils/i18n";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { formatApiUserMessage, getApiErrorCode } from "../../utils/apiErrors";
@@ -77,13 +79,28 @@ const SERVICES: { title: string; icon: PictureName }[] = [
 ];
 
 const MATERIAL_PICTURE: Record<string, PictureName> = {
-  "soya-doc": "seed",
   maize: "corn",
-  dorb: "rice",
+  bajara: "grain",
+  jowari: "wheat",
+  wheat: "wheat",
+  "broken-rice": "rice",
+  "rice-polish": "rice",
+  dorb: "sack",
+  "soya-doc": "seed",
+  "full-fat-soya": "seed",
+  "rapeseed-doc": "sprout",
+  "mustard-doc": "flower",
+  gne: "peanut",
   ddgs: "grain",
-  gnte: "peanut",
-  mustard: "flower",
-  rapeseed: "sprout",
+  "sunflower-doc": "flower",
+  gnc: "peanut",
+  "cotton-seed-meal": "sack",
+  "fish-meal": "sack",
+  mgm: "grain",
+  rgm: "rice",
+  "guar-korma": "seed",
+  "soya-hi-pro": "seed",
+  mbm: "sack",
 };
 
 const UP = "#15803D";
@@ -128,6 +145,7 @@ export default function DashboardScreen() {
   const pageBg = pageToneColor("green", isDark, theme.page);
   const user = useAuthStore((state) => state.user);
   const demoRates = useAdminDemoStore((state) => state.rates);
+  const rawMaterials = useRawMaterialRateStore((state) => state.items);
   const demoMode = useMarketDemoMode();
   const marketQuery = useMarketDashboard(null, true, { refetchInterval: 5 * 60_000 });
   const isPoultryOwner = user?.role === "poultry_owner";
@@ -138,6 +156,8 @@ export default function DashboardScreen() {
   const pagePadding = width < 480 ? 12 : 18;
   const rateColumns = width >= 980 ? 3 : 1;
   const materialsBeside = width >= 860;
+  /** Energy + Protein side by side; Fiber sits under (short list). */
+  const materialPairBeside = width >= 520;
   const contentWidth = Math.min(Math.max(0, width - pagePadding * 2), 1180);
   const helloName = firstName(user?.name) || t("farmer");
 
@@ -147,6 +167,7 @@ export default function DashboardScreen() {
         void marketQuery.refetch();
         if (user?.role === "poultry_owner") void mitraDashboardQuery.refetch();
       }
+      void useRawMaterialRateStore.getState().load().catch(() => undefined);
       if (!user?.id || user.role === "admin") return;
       let active = true;
       const refresh = () => {
@@ -260,13 +281,13 @@ export default function DashboardScreen() {
               : 0,
         };
       }),
-      ...DEMO_RAW_MATERIALS.map((item, index) => ({
+      ...rawMaterials.map((item) => ({
         label: item.name,
         value: money(item.price),
-        change: [1, -0.5, 0.5, -1, 1.5, -0.5, 0][index] ?? 0,
+        change: 0,
       })),
     ];
-  }, [demoMode, marketQuery.data?.ticker, rates]);
+  }, [demoMode, marketQuery.data?.ticker, rates, rawMaterials]);
 
   // Hooks must run unconditionally — early return only after all hooks above.
   if (user?.role === "admin") {
@@ -886,29 +907,112 @@ export default function DashboardScreen() {
                 gap: 18,
               }}
             >
-              <SectionCard title="Raw material rate" subtitle="Today's feed and grain prices" tone="green">
-                <View style={{ gap: 8 }}>
-                  {DEMO_RAW_MATERIALS.map((item) => (
+              <SectionCard
+                title="Raw material rate"
+                subtitle="Energy, fiber, and protein sources — ₹ per kg"
+                tone="green"
+              >
+                {(() => {
+                  const materialRow = (item: (typeof rawMaterials)[number]) => (
                     <View
                       key={item.id}
                       style={{
-                        minHeight: 58,
+                        minHeight: 30,
                         flexDirection: "row",
                         alignItems: "center",
-                        borderRadius: 14,
-                        backgroundColor: theme.cardSoft,
-                        paddingHorizontal: 10,
-                        paddingVertical: 8,
+                        borderRadius: 8,
+                        backgroundColor: theme.card,
+                        paddingHorizontal: 6,
+                        paddingVertical: 4,
+                        gap: 5,
                       }}
                     >
-                      <PictureSymbol name={MATERIAL_PICTURE[item.id] ?? "sack"} size={46} />
-                      <Text style={{ flex: 1, marginLeft: 12, color: theme.ink, fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>
+                      <PictureSymbol name={MATERIAL_PICTURE[item.id] ?? "sack"} size={22} />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          color: theme.ink,
+                          fontFamily: "Poppins_600SemiBold",
+                          fontSize: 10,
+                        }}
+                      >
                         {t(item.name)}
                       </Text>
-                      <Text style={{ color: theme.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>₹{n(item.price)}</Text>
+                      <Text style={{ color: theme.primary, fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                        ₹{n(String(item.price))}
+                      </Text>
                     </View>
-                  ))}
-                </View>
+                  );
+
+                  const categoryCard = (
+                    groupId: "energy" | "fiber" | "protein",
+                    opts?: { flex?: boolean; itemColumns?: boolean },
+                  ) => {
+                    const group = RAW_MATERIAL_GROUPS.find((g) => g.id === groupId);
+                    if (!group) return null;
+                    const rows = rawMaterials.filter((item) => item.group === groupId);
+                    if (!rows.length) return null;
+                    const twoCol = Boolean(opts?.itemColumns && materialPairBeside && rows.length > 3);
+                    return (
+                      <View
+                        key={groupId}
+                        style={{
+                          flexGrow: opts?.flex ? 1 : undefined,
+                          flexShrink: 1,
+                          flexBasis: opts?.flex && materialPairBeside ? 130 : "100%",
+                          minWidth: opts?.flex && materialPairBeside ? 110 : undefined,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: theme.line,
+                          backgroundColor: theme.cardSoft,
+                          padding: 8,
+                          gap: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: theme.primary,
+                            fontFamily: "Poppins_700Bold",
+                            fontSize: 11,
+                            textTransform: "uppercase",
+                            letterSpacing: 0.4,
+                          }}
+                        >
+                          {t(group.title)}
+                        </Text>
+                        {twoCol ? (
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -2 }}>
+                            {rows.map((item) => (
+                              <View key={item.id} style={{ width: "50%", paddingHorizontal: 2, paddingBottom: 4 }}>
+                                {materialRow(item)}
+                              </View>
+                            ))}
+                          </View>
+                        ) : (
+                          <View style={{ gap: 4 }}>{rows.map((item) => materialRow(item))}</View>
+                        )}
+                      </View>
+                    );
+                  };
+
+                  return (
+                    <View style={{ gap: 8 }}>
+                      {categoryCard("protein", { itemColumns: true })}
+                      <View
+                        style={{
+                          flexDirection: materialPairBeside ? "row" : "column",
+                          alignItems: "flex-start",
+                          gap: 8,
+                        }}
+                      >
+                        {categoryCard("energy", { flex: true, itemColumns: true })}
+                        {categoryCard("fiber", { flex: true })}
+                      </View>
+                    </View>
+                  );
+                })()}
               </SectionCard>
 
               <SectionCard title="Marketplace" subtitle="Buy and sell poultry products near you" tone="blue">
