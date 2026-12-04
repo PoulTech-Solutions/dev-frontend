@@ -319,16 +319,16 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
               onLongPress={onLongPress}
               onPress={onPress}
               style={{
-                minHeight: vertical ? 44 : 56,
+                minHeight: vertical ? 40 : 56,
                 flex: vertical ? undefined : 1,
                 flexDirection: vertical ? "row" : "column",
                 alignItems: "center",
                 justifyContent: vertical ? "flex-start" : "center",
-                borderRadius: vertical ? 12 : 10,
+                borderRadius: vertical ? 10 : 10,
                 backgroundColor: focused ? "#F0FDF4" : "transparent",
-                paddingHorizontal: vertical ? 14 : 4,
-                paddingVertical: vertical ? 10 : 7,
-                marginVertical: vertical ? 2 : 0,
+                paddingHorizontal: vertical ? 10 : 4,
+                paddingVertical: vertical ? 8 : 7,
+                marginVertical: vertical ? 1 : 0,
               }}
             >
               {icon}
@@ -336,10 +336,10 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
                 numberOfLines={1}
                 style={{
                   flex: vertical ? 1 : undefined,
-                  marginLeft: vertical ? 12 : 0,
+                  marginLeft: vertical ? 10 : 0,
                   marginTop: vertical ? 0 : 3,
                   color,
-                  fontSize: vertical ? 14 : 10,
+                  fontSize: vertical ? 13 : 10,
                   fontWeight: focused ? "600" : "500",
                   textAlign: vertical ? "left" : "center",
                 }}
@@ -362,9 +362,9 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
             backgroundColor: colors.card,
             borderRightWidth: 1,
             borderRightColor: colors.line,
-            paddingTop: Math.max(insets.top, 16),
-            paddingBottom: Math.max(insets.bottom, 14),
-            paddingHorizontal: 16,
+            paddingTop: Math.max(insets.top, 14),
+            paddingBottom: Math.max(insets.bottom, 12),
+            paddingHorizontal: 10,
           }}
         >
           <Pressable
@@ -374,26 +374,26 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
             className="cursor-pointer"
             onPress={() => setSidebarOpen(false)}
             style={{
-              minHeight: 72,
+              minHeight: 64,
               flexDirection: "row",
               alignItems: "center",
-              marginBottom: 24,
-              borderRadius: 14,
-              paddingVertical: 4,
-              paddingRight: 4,
+              marginBottom: 16,
+              borderRadius: 12,
+              paddingVertical: 2,
+              paddingRight: 2,
             }}
           >
             <Image
               accessibilityLabel="Poultech Solutions logo"
               contentFit="cover"
               source={require("../../assets/images/logo.png")}
-              style={{ width: 44, height: 44, borderRadius: 13 }}
+              style={{ width: 36, height: 36, borderRadius: 11 }}
             />
-            <View style={{ flex: 1, minWidth: 0, marginLeft: 11 }}>
-              <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
+            <View style={{ flex: 1, minWidth: 0, marginLeft: 8 }}>
+              <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 12 }}>
                 Poultech Solutions
               </Text>
-              <Text numberOfLines={1} style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+              <Text numberOfLines={1} style={{ marginTop: 1, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 8 }}>
                 {t("Click to close menu")}
               </Text>
             </View>

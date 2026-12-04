@@ -34,7 +34,9 @@ import {
   type RateWindow,
 } from "../../store/useAdminDemoStore";
 import { useAuthStore } from "../../store/useAuthStore";
-import { DEMO_PRODUCTS, DEMO_RAW_MATERIALS } from "../../utils/demoData";
+import { DEMO_PRODUCTS } from "../../utils/demoData";
+import { useRawMaterialRateStore } from "../../store/useRawMaterialRateStore";
+import { RAW_MATERIAL_GROUPS } from "../../utils/rawMaterials";
 import { firstName } from "../../utils/displayName";
 import { useLanguage } from "../../utils/i18n";
 import { StatusBanner } from "../../components/ui/StatusBanner";
@@ -77,13 +79,28 @@ const SERVICES: { title: string; icon: PictureName }[] = [
 ];
 
 const MATERIAL_PICTURE: Record<string, PictureName> = {
-  "soya-doc": "seed",
   maize: "corn",
-  dorb: "rice",
+  bajara: "grain",
+  jowari: "wheat",
+  wheat: "wheat",
+  "broken-rice": "rice",
+  "rice-polish": "rice",
+  dorb: "sack",
+  "soya-doc": "seed",
+  "full-fat-soya": "seed",
+  "rapeseed-doc": "sprout",
+  "mustard-doc": "flower",
+  gne: "peanut",
   ddgs: "grain",
-  gnte: "peanut",
-  mustard: "flower",
-  rapeseed: "sprout",
+  "sunflower-doc": "flower",
+  gnc: "peanut",
+  "cotton-seed-meal": "sack",
+  "fish-meal": "sack",
+  mgm: "grain",
+  rgm: "rice",
+  "guar-korma": "seed",
+  "soya-hi-pro": "seed",
+  mbm: "sack",
 };
 
 const UP = "#15803D";
@@ -105,16 +122,18 @@ function SectionCard({
   title,
   subtitle,
   tone = "green",
+  compact = false,
   children,
 }: {
   title: string;
   subtitle?: string;
   tone?: CardTone;
+  compact?: boolean;
   children: ReactNode;
 }) {
   return (
-    <MainCard tone={tone}>
-      <SectionTitle subtitle={subtitle} title={title} tone={tone} />
+    <MainCard compact={compact} tone={tone}>
+      <SectionTitle size={compact ? "sm" : "md"} subtitle={subtitle} title={title} tone={tone} />
       {children}
     </MainCard>
   );
@@ -128,6 +147,7 @@ export default function DashboardScreen() {
   const pageBg = pageToneColor("green", isDark, theme.page);
   const user = useAuthStore((state) => state.user);
   const demoRates = useAdminDemoStore((state) => state.rates);
+  const rawMaterials = useRawMaterialRateStore((state) => state.items);
   const demoMode = useMarketDemoMode();
   const marketQuery = useMarketDashboard(null, true, { refetchInterval: 5 * 60_000 });
   const isPoultryOwner = user?.role === "poultry_owner";
@@ -135,10 +155,12 @@ export default function DashboardScreen() {
   const [rateDetail, setRateDetail] = useState<RateDetail | null>(null);
   const [farms, setFarms] = useState<SavedFarm[]>([]);
   const [farmSummary, setFarmSummary] = useState<FarmPortfolioSummary | null>(null);
-  const pagePadding = width < 480 ? 12 : 18;
+  const pagePadding = sidebarVisible ? 10 : width < 480 ? 12 : 14;
   const rateColumns = width >= 980 ? 3 : 1;
   const materialsBeside = width >= 860;
-  const contentWidth = Math.min(Math.max(0, width - pagePadding * 2), 1180);
+  /** Energy + Protein side by side; Fiber sits under (short list). */
+  const materialPairBeside = width >= 520;
+  const contentWidth = Math.min(Math.max(0, width - pagePadding * 2), sidebarVisible ? 1480 : 1180);
   const helloName = firstName(user?.name) || t("farmer");
 
   useFocusEffect(
@@ -147,6 +169,7 @@ export default function DashboardScreen() {
         void marketQuery.refetch();
         if (user?.role === "poultry_owner") void mitraDashboardQuery.refetch();
       }
+      void useRawMaterialRateStore.getState().load().catch(() => undefined);
       if (!user?.id || user.role === "admin") return;
       let active = true;
       const refresh = () => {
@@ -260,13 +283,13 @@ export default function DashboardScreen() {
               : 0,
         };
       }),
-      ...DEMO_RAW_MATERIALS.map((item, index) => ({
+      ...rawMaterials.map((item) => ({
         label: item.name,
         value: money(item.price),
-        change: [1, -0.5, 0.5, -1, 1.5, -0.5, 0][index] ?? 0,
+        change: 0,
       })),
     ];
-  }, [demoMode, marketQuery.data?.ticker, rates]);
+  }, [demoMode, marketQuery.data?.ticker, rates, rawMaterials]);
 
   // Hooks must run unconditionally — early return only after all hooks above.
   if (user?.role === "admin") {
@@ -345,7 +368,7 @@ export default function DashboardScreen() {
           />
         }
       >
-        <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center", gap: 22 }}>
+        <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center", gap: 16 }}>
           <MainCard padded={false} tone="plain">
             <Pressable
               accessibilityLabel={t("Open My Farm")}
@@ -616,93 +639,96 @@ export default function DashboardScreen() {
             style={{
               flexDirection: materialsBeside ? "row" : "column",
               alignItems: "flex-start",
-              gap: materialsBeside ? 16 : 18,
+              gap: materialsBeside ? 12 : 14,
             }}
           >
             <View
               style={{
-                flex: materialsBeside ? 1.15 : undefined,
+                flex: materialsBeside ? 1 : undefined,
                 width: materialsBeside ? undefined : "100%",
                 minWidth: 0,
-                gap: 18,
+                gap: 12,
               }}
             >
-              <SectionCard title="Farm Mitra" subtitle="Your farm records and daily flock tools" tone="navy">
-                <View style={{ gap: 12 }}>
+              <SectionCard
+                compact
+                title="Farm Mitra"
+                subtitle="Your farm records and daily flock tools"
+                tone="navy"
+              >
+                <View style={{ gap: 8 }}>
                   {/* Billing — separate module */}
                   <Pressable
                     accessibilityLabel={t("Billing software")}
                     onPress={() => open("/(tabs)/(farm)/billing")}
                     style={{
-                      borderRadius: 14,
+                      borderRadius: 10,
                       borderWidth: 1,
                       borderColor: "#BFDBFE",
                       backgroundColor: "#EFF6FF",
-                      padding: 14,
-                      gap: 10,
+                      paddingVertical: 8,
+                      paddingHorizontal: 9,
                     }}
                   >
-                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-                      <PictureSymbol name="sack" size={40} />
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <PictureSymbol name="sack" size={28} />
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={{ color: "#1E3A8A", fontFamily: "Poppins_700Bold", fontSize: 13, textTransform: "uppercase" }}>
+                        <Text style={{ color: "#1E3A8A", fontFamily: "Poppins_700Bold", fontSize: 11, textTransform: "uppercase" }}>
                           {t("Billing software")}
                         </Text>
-                        <Text style={{ marginTop: 3, color: "#1D4ED8", fontFamily: "Poppins_500Medium", fontSize: 12, lineHeight: 17 }}>
+                        <Text style={{ marginTop: 1, color: "#1D4ED8", fontFamily: "Poppins_500Medium", fontSize: 10, lineHeight: 14 }}>
                           {t("Create and share customer invoices")}
                         </Text>
                       </View>
-                      <Ionicons color="#1D4ED8" name="chevron-forward" size={18} />
+                      <Ionicons color="#1D4ED8" name="chevron-forward" size={15} />
                     </View>
                   </Pressable>
 
                   {isPoultryOwner && !demoMode ? (
                     <View
                       style={{
-                        borderRadius: 14,
+                        borderRadius: 10,
                         borderWidth: 1,
                         borderColor: "#BBF7D0",
                         backgroundColor: "#F0FDF4",
-                        padding: 12,
-                        gap: 12,
+                        padding: 8,
+                        gap: 8,
                       }}
                     >
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                        <PictureSymbol name="chicken" size={36} />
-                        <View style={{ flex: 1, minWidth: 140 }}>
-                          <Text
-                            style={{
-                              color: "#14532D",
-                              fontFamily: "Poppins_700Bold",
-                              fontSize: 13,
-                              textTransform: "uppercase",
-                            }}
-                          >
-                            {t("Farm records")}
-                          </Text>
-                          <Text style={{ marginTop: 2, color: "#166534", fontFamily: "Poppins_500Medium", fontSize: 11, lineHeight: 16 }}>
-                            {t("Shed flock summary — open Details for the record book.")}
-                          </Text>
-                        </View>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+                        <PictureSymbol name="chicken" size={24} />
+                        <Text
+                          style={{
+                            flex: 1,
+                            minWidth: 90,
+                            color: "#14532D",
+                            fontFamily: "Poppins_700Bold",
+                            fontSize: 11,
+                            textTransform: "uppercase",
+                          }}
+                        >
+                          {t("Farm records")}
+                        </Text>
                         <Pressable
                           accessibilityLabel={t("Open flock records")}
                           onPress={() => open("/(tabs)/(farm)/records")}
                           style={{
-                            minHeight: 36,
-                            borderRadius: 10,
+                            minHeight: 28,
+                            borderRadius: 7,
                             borderWidth: 1,
                             borderColor: "#15803D",
                             backgroundColor: theme.card,
-                            paddingHorizontal: 12,
+                            paddingHorizontal: 9,
                             justifyContent: "center",
                           }}
                         >
-                          <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                          <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 10 }}>
                             {t("My Farm")}
                           </Text>
                         </Pressable>
                       </View>
                       <OwnerMitraDashboardPanel
+                        embedded
                         error={mitraDashboardQuery.error}
                         farms={mitraDashboardQuery.data?.farms ?? []}
                         sheds={mitraDashboardQuery.data?.sheds ?? []}
@@ -857,42 +883,131 @@ export default function DashboardScreen() {
                 </View>
               </SectionCard>
 
-              <SectionCard title="Services" subtitle="Now it is easy to find services for your poultry farm" tone="teal">
+              <SectionCard
+                compact
+                title="Services"
+                subtitle="Now it is easy to find services for your poultry farm"
+                tone="teal"
+              >
                 {servicesGrid}
               </SectionCard>
             </View>
 
             <View
               style={{
-                flex: materialsBeside ? 0.85 : undefined,
+                flex: materialsBeside ? 1 : undefined,
                 width: materialsBeside ? undefined : "100%",
                 minWidth: 0,
-                gap: 18,
+                gap: 12,
               }}
             >
-              <SectionCard title="Raw material rate" subtitle="Today's feed and grain prices" tone="green">
-                <View style={{ gap: 8 }}>
-                  {DEMO_RAW_MATERIALS.map((item) => (
+              <SectionCard
+                compact
+                title="Raw material rate"
+                subtitle="Energy, fiber, and protein sources — ₹ per kg"
+                tone="green"
+              >
+                {(() => {
+                  const materialRow = (item: (typeof rawMaterials)[number]) => (
                     <View
                       key={item.id}
                       style={{
-                        minHeight: 58,
+                        minHeight: 30,
                         flexDirection: "row",
                         alignItems: "center",
-                        borderRadius: 14,
-                        backgroundColor: theme.cardSoft,
-                        paddingHorizontal: 10,
-                        paddingVertical: 8,
+                        borderRadius: 8,
+                        backgroundColor: theme.card,
+                        paddingHorizontal: 6,
+                        paddingVertical: 4,
+                        gap: 5,
                       }}
                     >
-                      <PictureSymbol name={MATERIAL_PICTURE[item.id] ?? "sack"} size={46} />
-                      <Text style={{ flex: 1, marginLeft: 12, color: theme.ink, fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>
+                      <PictureSymbol name={MATERIAL_PICTURE[item.id] ?? "sack"} size={22} />
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          color: theme.ink,
+                          fontFamily: "Poppins_600SemiBold",
+                          fontSize: 10,
+                        }}
+                      >
                         {t(item.name)}
                       </Text>
-                      <Text style={{ color: theme.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>₹{n(item.price)}</Text>
+                      <Text style={{ color: theme.primary, fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                        ₹{n(String(item.price))}
+                      </Text>
                     </View>
-                  ))}
-                </View>
+                  );
+
+                  const categoryCard = (
+                    groupId: "energy" | "fiber" | "protein",
+                    opts?: { flex?: boolean; itemColumns?: boolean },
+                  ) => {
+                    const group = RAW_MATERIAL_GROUPS.find((g) => g.id === groupId);
+                    if (!group) return null;
+                    const rows = rawMaterials.filter((item) => item.group === groupId);
+                    if (!rows.length) return null;
+                    const twoCol = Boolean(opts?.itemColumns && materialPairBeside && rows.length > 3);
+                    return (
+                      <View
+                        key={groupId}
+                        style={{
+                          flexGrow: opts?.flex ? 1 : undefined,
+                          flexShrink: 1,
+                          flexBasis: opts?.flex && materialPairBeside ? 130 : "100%",
+                          minWidth: opts?.flex && materialPairBeside ? 110 : undefined,
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: theme.line,
+                          backgroundColor: theme.cardSoft,
+                          padding: 8,
+                          gap: 6,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: theme.primary,
+                            fontFamily: "Poppins_700Bold",
+                            fontSize: 11,
+                            textTransform: "uppercase",
+                            letterSpacing: 0.4,
+                          }}
+                        >
+                          {t(group.title)}
+                        </Text>
+                        {twoCol ? (
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -2 }}>
+                            {rows.map((item) => (
+                              <View key={item.id} style={{ width: "50%", paddingHorizontal: 2, paddingBottom: 4 }}>
+                                {materialRow(item)}
+                              </View>
+                            ))}
+                          </View>
+                        ) : (
+                          <View style={{ gap: 4 }}>{rows.map((item) => materialRow(item))}</View>
+                        )}
+                      </View>
+                    );
+                  };
+
+                  return (
+                    <View style={{ gap: 8 }}>
+                      {categoryCard("protein", { itemColumns: true })}
+                      <View
+                        style={{
+                          flexDirection: materialPairBeside ? "row" : "column",
+                          alignItems: "flex-start",
+                          gap: 8,
+                        }}
+                      >
+                        {categoryCard("energy", { flex: true, itemColumns: true })}
+                        {categoryCard("fiber", { flex: true })}
+                      </View>
+                    </View>
+                  );
+                })()}
               </SectionCard>
 
               <SectionCard title="Marketplace" subtitle="Buy and sell poultry products near you" tone="blue">

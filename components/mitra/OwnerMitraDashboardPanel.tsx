@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
 import { useMemo } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import {
   FARM_TYPE_LABELS,
@@ -27,9 +27,9 @@ type FarmShedGroup = {
 function StatLine({ label, value }: { label: string; value: string }) {
   const { colors } = useAppTheme();
   return (
-    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-      <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11 }}>{label}</Text>
-      <Text style={{ color: colors.ink, fontFamily: SEMIBOLD, fontSize: 11, textAlign: "right", flexShrink: 1 }}>
+    <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 6 }}>
+      <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{label}</Text>
+      <Text style={{ color: colors.ink, fontFamily: SEMIBOLD, fontSize: 10, textAlign: "right", flexShrink: 1 }}>
         {value}
       </Text>
     </View>
@@ -55,36 +55,36 @@ function ShedSummaryCard({ shed }: { shed: MitraDashboardShedCard }) {
     <View
       style={{
         flexGrow: 1,
-        flexBasis: 200,
-        maxWidth: 320,
-        minWidth: 180,
+        flexShrink: 1,
+        flexBasis: "42%",
+        minWidth: 140,
         borderWidth: 1,
         borderColor: colors.line,
-        borderRadius: 14,
+        borderRadius: 12,
         backgroundColor: colors.card,
-        padding: 12,
-        gap: 8,
+        padding: 9,
+        gap: 6,
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
         <View
           style={{
-            width: 32,
-            height: 32,
+            width: 26,
+            height: 26,
             alignItems: "center",
             justifyContent: "center",
-            borderRadius: 10,
+            borderRadius: 8,
             backgroundColor: "#E0F2FE",
           }}
         >
-          <Ionicons color="#0369A1" name="home-outline" size={16} />
+          <Ionicons color="#0369A1" name="home-outline" size={14} />
         </View>
-        <Text numberOfLines={1} style={{ flex: 1, color: colors.primary, fontFamily: BOLD, fontSize: 14 }}>
+        <Text numberOfLines={1} style={{ flex: 1, color: colors.primary, fontFamily: BOLD, fontSize: 12 }}>
           {shed.shed_name}
         </Text>
       </View>
 
-      <View style={{ gap: 5 }}>
+      <View style={{ gap: 3 }}>
         <StatLine label={t("Breed")} value={t(breedKey)} />
         <StatLine label={t("Flock size")} value={n(String(shed.flock_size))} />
         <StatLine label={t("Cumulative Mortality")} value={n(String(shed.cumulative_mortality))} />
@@ -103,15 +103,15 @@ function ShedSummaryCard({ shed }: { shed: MitraDashboardShedCard }) {
         style={{
           marginTop: 2,
           alignSelf: "flex-end",
-          minHeight: 34,
-          paddingHorizontal: 12,
-          borderRadius: 10,
+          minHeight: 30,
+          paddingHorizontal: 10,
+          borderRadius: 8,
           backgroundColor: "#15803D",
           alignItems: "center",
           justifyContent: "center",
         }}
       >
-        <Text style={{ color: "#FFFFFF", fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Details")}</Text>
+        <Text style={{ color: "#FFFFFF", fontFamily: SEMIBOLD, fontSize: 11 }}>{t("Details")}</Text>
       </Pressable>
     </View>
   );
@@ -125,7 +125,7 @@ function FarmGroupBlock({ group }: { group: FarmShedGroup }) {
   return (
     <View
       style={{
-        borderRadius: 16,
+        borderRadius: 12,
         borderWidth: 1,
         borderColor: isDark ? colors.line : "#BBF7D0",
         backgroundColor: isDark ? colors.cardSoft : "#F7FEF9",
@@ -142,40 +142,40 @@ function FarmGroupBlock({ group }: { group: FarmShedGroup }) {
         style={{
           flexDirection: "row",
           alignItems: "center",
-          gap: 10,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
+          gap: 8,
+          paddingHorizontal: 10,
+          paddingVertical: 8,
           backgroundColor: isDark ? "#14532D" : "#166534",
         }}
       >
         <View
           style={{
-            width: 34,
-            height: 34,
-            borderRadius: 11,
+            width: 28,
+            height: 28,
+            borderRadius: 9,
             backgroundColor: "rgba(255,255,255,0.18)",
             alignItems: "center",
             justifyContent: "center",
           }}
         >
-          <Ionicons color="#FFFFFF" name="business-outline" size={18} />
+          <Ionicons color="#FFFFFF" name="business-outline" size={15} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: "rgba(255,255,255,0.85)", fontFamily: MEDIUM, fontSize: 10 }}>
+          <Text style={{ color: "rgba(255,255,255,0.85)", fontFamily: MEDIUM, fontSize: 9 }}>
             {t("Farm")}
           </Text>
-          <Text numberOfLines={1} style={{ color: "#FFFFFF", fontFamily: BOLD, fontSize: 16 }}>
+          <Text numberOfLines={1} style={{ color: "#FFFFFF", fontFamily: BOLD, fontSize: 14 }}>
             {group.farmName}
           </Text>
-          <Text numberOfLines={1} style={{ marginTop: 1, color: "rgba(255,255,255,0.8)", fontFamily: REGULAR, fontSize: 11 }}>
+          <Text numberOfLines={1} style={{ marginTop: 1, color: "rgba(255,255,255,0.8)", fontFamily: REGULAR, fontSize: 10 }}>
             {n(String(group.sheds.length))} {t("Sheds")}
             {group.place ? ` · ${group.place}` : ""}
           </Text>
         </View>
-        <Ionicons color="rgba(255,255,255,0.85)" name="chevron-forward" size={18} />
+        <Ionicons color="rgba(255,255,255,0.85)" name="chevron-forward" size={16} />
       </Pressable>
 
-      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10, padding: 10 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, padding: 8, width: "100%" }}>
         {group.sheds.map((shed) => (
           <ShedSummaryCard key={shed.unit_id} shed={shed} />
         ))}
@@ -252,6 +252,7 @@ export function OwnerMitraDashboardPanel({
   isLoading,
   isError,
   error,
+  embedded = false,
 }: {
   totals: MitraDashboardTotals | undefined;
   farms: MitraDashboardFarmCard[];
@@ -260,6 +261,8 @@ export function OwnerMitraDashboardPanel({
   isLoading: boolean;
   isError: boolean;
   error: unknown;
+  /** When true, skip the duplicate section title — parent already labels Farm records. */
+  embedded?: boolean;
 }) {
   const router = useRouter();
   const { colors } = useAppTheme();
@@ -328,11 +331,20 @@ export function OwnerMitraDashboardPanel({
   }
 
   return (
-    <View style={{ gap: 12 }}>
+    <View style={{ gap: embedded ? 8 : 12 }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={{ color: colors.primary, fontFamily: BOLD, fontSize: 15 }}>{t("Farm Mitra")}</Text>
-          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: MEDIUM, fontSize: 11 }}>
+          {embedded ? null : (
+            <Text style={{ color: colors.primary, fontFamily: BOLD, fontSize: 15 }}>{t("Farm Mitra")}</Text>
+          )}
+          <Text
+            style={{
+              marginTop: embedded ? 0 : 2,
+              color: colors.muted,
+              fontFamily: MEDIUM,
+              fontSize: embedded ? 10 : 11,
+            }}
+          >
             {n(String(totals?.farm_count ?? farmGroups.length))} {t("farms")} · {n(String(shedList.length))}{" "}
             {t("Sheds")}
           </Text>
@@ -341,17 +353,17 @@ export function OwnerMitraDashboardPanel({
           accessibilityLabel={t("Add a farm")}
           onPress={openAddFarm}
           style={{
-            minHeight: 36,
+            minHeight: embedded ? 30 : 36,
             flexDirection: "row",
             alignItems: "center",
             gap: 4,
-            borderRadius: 10,
+            borderRadius: embedded ? 8 : 10,
             backgroundColor: "#15803D",
-            paddingHorizontal: 12,
+            paddingHorizontal: embedded ? 10 : 12,
           }}
         >
-          <Ionicons color="#FFFFFF" name="add" size={16} />
-          <Text style={{ color: "#FFFFFF", fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Add farm")}</Text>
+          <Ionicons color="#FFFFFF" name="add" size={embedded ? 14 : 16} />
+          <Text style={{ color: "#FFFFFF", fontFamily: SEMIBOLD, fontSize: embedded ? 11 : 12 }}>{t("Add farm")}</Text>
         </Pressable>
       </View>
 
@@ -363,11 +375,16 @@ export function OwnerMitraDashboardPanel({
           <AddFarmTile onPress={openAddFarm} />
         </View>
       ) : (
-        <View style={{ gap: 12 }}>
+        <ScrollView
+          nestedScrollEnabled
+          showsVerticalScrollIndicator
+          style={{ maxHeight: 460 }}
+          contentContainerStyle={{ gap: embedded ? 8 : 12, paddingBottom: 4 }}
+        >
           {farmGroups.map((group) => (
             <FarmGroupBlock key={group.farmId} group={group} />
           ))}
-        </View>
+        </ScrollView>
       )}
     </View>
   );

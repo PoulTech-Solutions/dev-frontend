@@ -7,11 +7,14 @@ export function MainCard({
   children,
   tone = "plain",
   padded = true,
+  compact = false,
   style,
 }: {
   children: ReactNode;
   tone?: CardTone;
   padded?: boolean;
+  /** Tighter padding / radius for dense dashboard columns. */
+  compact?: boolean;
   style?: object;
 }) {
   const { colors, isDark } = useAppTheme();
@@ -25,9 +28,9 @@ export function MainCard({
           overflow: "hidden",
           borderWidth: 1,
           borderColor: isDark ? colors.line : palette.border,
-          borderRadius: 18,
+          borderRadius: compact ? 14 : 18,
           backgroundColor: isDark ? colors.card : useTint ? palette.bg : colors.card,
-          padding: padded ? 14 : 0,
+          padding: padded ? (compact ? 10 : 14) : 0,
         },
         style,
       ]}
