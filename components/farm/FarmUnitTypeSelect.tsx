@@ -29,12 +29,13 @@ export function FarmUnitTypeSelect({ options, value, onChange, disabled }: Props
       >
         {options.map((opt) => {
           const active = value === opt.value;
+          const chipDisabled = Boolean(disabled) || opt.selectable === false;
           return (
             <Pressable
               key={opt.value}
               accessibilityRole="button"
-              accessibilityState={{ selected: active, disabled: Boolean(disabled) }}
-              disabled={disabled}
+              accessibilityState={{ selected: active, disabled: chipDisabled }}
+              disabled={chipDisabled}
               onPress={() => onChange(opt.value)}
               style={{
                 paddingHorizontal: 14,
@@ -43,7 +44,7 @@ export function FarmUnitTypeSelect({ options, value, onChange, disabled }: Props
                 borderWidth: 2,
                 borderColor: active ? "#15803D" : colors.line,
                 backgroundColor: active ? (isDark ? "#14532D" : "#DCFCE7") : colors.cardSoft,
-                opacity: disabled ? 0.6 : 1,
+                opacity: chipDisabled && !active ? 0.45 : disabled ? 0.6 : 1,
               }}
             >
               <Text

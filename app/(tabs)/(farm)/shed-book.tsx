@@ -23,10 +23,23 @@ import {
 import {
   createHatcheryBatch,
   deleteHatcheryBatch,
+  getRecordBook,
   listHatcheryBatches,
   updateHatcheryBatch,
   type FarmUnitType,
+  type FarmUnit,
+  type RecordBookResponse,
 } from "../../../services/mitraService";
+import {
+  ageDayFromHatch,
+  calendarDateForAgeDay,
+  dayRangeForWeek,
+  flockBookFromRecordBook,
+  mergeRecordBookMeta,
+  weekFooterSummaryLine,
+  weekNoFromAgeDay,
+} from "../../../utils/recordBookApi";
+import { minRecordBookAgeDay, recordBookStartAgeDay } from "../../../utils/layerFlockSetup";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { formatApiUserMessage } from "../../../utils/apiErrors";
@@ -211,6 +224,11 @@ export default function ShedBookScreen() {
   const [batchForm, setBatchForm] = useState<Record<string, string>>({});
   const [liveBatches, setLiveBatches] = useState<LocalHatcheryBatch[]>([]);
   const [batchesLoading, setBatchesLoading] = useState(false);
+  const [recordBook, setRecordBook] = useState<RecordBookResponse | null>(null);
+  const [mitraUnit, setMitraUnit] = useState<FarmUnit | null>(null);
+  const [transportMortality, setTransportMortality] = useState("");
+  const [loadedWeeks, setLoadedWeeks] = useState<Set<number>>(() => new Set());
+  const [weekLoadingKey, setWeekLoadingKey] = useState<string | null>(null);
 
   const contentWidth = Math.min(Math.max(0, width - 36), 1180);
   const farmType = (farm?.farmType ?? "layer") as FarmUnitType;
@@ -218,7 +236,19 @@ export default function ShedBookScreen() {
   const isHatchery = dailyProfile === "hatchery";
   const useLayerPhases = usesLayerPhaseSheets(dailyProfile);
   const book = shed?.flockBook ?? emptyFlockBook();
-  const records = useMemo(() => sortRecords(book.dailyRecords), [book.dailyRecords]);
+  const flockBookMinAgeDay = useMemo(() => {
+    const fromBook = minRecordBookAgeDay(recordBook);
+    const fromUnit = minRecordBookAgeDay(mitraUnit);
+    return Math.max(fromBook, fromUnit);
+  }, [recordBook, mitraUnit]);
+  const flockBookMinWeek = useMemo(
+    () => weekNoFromAgeDay(flockBookMinAgeDay),
+    [flockBookMinAgeDay],
+  );
+  const records = useMemo(
+    () => sortRecords(book.dailyRecords).filter((row) => row.dayNumber >= flockBookMinAgeDay),
+    [book.dailyRecords, flockBookMinAgeDay],
+  );
 
   const goFarmMitra = useCallback(() => {
     router.replace("/(tabs)/(farm)/records" as Href);
@@ -242,6 +272,21 @@ export default function ShedBookScreen() {
         const found = await loadMitraFarmShed(params.shedId);
         setFarm(found?.farm ?? null);
         setShed(found?.shed ?? null);
+        setMitraUnit(found?.unit ?? null);
+        setRecordBook(found?.recordBook ?? null);
+        if (found?.recordBook?.hatch_date) {
+          const startAge = Math.max(
+            minRecordBookAgeDay(found.recordBook),
+            found.unit ? minRecordBookAgeDay(found.unit) : 1,
+          );
+          const entryWeek = weekNoFromAgeDay(startAge);
+          const todayWeek = weekNoFromAgeDay(ageDayFromHatch(found.recordBook.hatch_date));
+          const weeks = new Set<number>([entryWeek]);
+          if (todayWeek >= entryWeek) weeks.add(todayWeek);
+          setLoadedWeeks(weeks);
+        } else {
+          setLoadedWeeks(new Set());
+        }
         return;
       }
       const found = await loadFarmShed(userId, params.farmId, params.shedId);
@@ -281,17 +326,24 @@ export default function ShedBookScreen() {
   }, [refreshHatcheryBatches, records.length, shed?.flockBook?.hatcheryBatches?.length]);
 
   useEffect(() => {
+    if (recordBook?.hatch_date && collapseMode === "week") {
+      const startAge = recordBook.record_book_start_age_day ?? recordBookStartAgeDay(recordBook);
+      const entryWeek = weekNoFromAgeDay(startAge);
+      setExpanded({ [`week-${entryWeek}`]: true });
+      return;
+    }
     if (!records.length) return;
     const latest = records[records.length - 1];
     const week = weekFromDayNumber(latest.dayNumber);
     const key = collapseMode === "week" ? `week-${week}` : `month-${monthKeyFromDate(latest.date)}`;
     setExpanded((current) => ({ ...current, [key]: true }));
-  }, [records.length, collapseMode]);
+  }, [records.length, collapseMode, recordBook?.hatch_date, recordBook?.unit_id]);
 
   const genericRecordGroups = useMemo(() => {
     if (useLayerPhases) return null;
     const groups = new Map<string, ShedDailyRecord[]>();
     records.forEach((record) => {
+      if (record.dayNumber < flockBookMinAgeDay) return;
       const key =
         collapseMode === "week"
           ? `week-${weekFromDayNumber(record.dayNumber)}`
@@ -311,10 +363,27 @@ export default function ShedBookScreen() {
         items,
       })),
     };
-  }, [records, collapseMode, t, useLayerPhases]);
+  }, [records, collapseMode, t, useLayerPhases, flockBookMinAgeDay]);
 
   const phaseGroups = useMemo(() => {
     if (!useLayerPhases) return [];
+    if (recordBook?.hatch_date && recordBook.weeks.length && collapseMode === "week") {
+      return LAYER_PHASES.map((phase) => {
+        const groups = recordBook.weeks
+          .filter((w) => w.week_no >= flockBookMinWeek)
+          .filter((w) => resolvePhase(w.day_from).id === phase.id)
+          .map((w) => {
+            const key = `week-${w.week_no}`;
+            const items = records.filter((r) => r.dayNumber >= w.day_from && r.dayNumber <= w.day_to);
+            return {
+              key,
+              label: `${t("Week")} ${w.week_no}`,
+              items,
+            };
+          });
+        return { phase, groups };
+      }).filter((section) => section.groups.length > 0);
+    }
     return LAYER_PHASES.map((phase) => {
       const phaseRecords = records.filter((record) => resolvePhase(record.dayNumber).id === phase.id);
       const groups = new Map<string, ShedDailyRecord[]>();
@@ -338,10 +407,21 @@ export default function ShedBookScreen() {
           items,
         })),
       };
-    }).filter(
-      (section) => section.groups.length > 0 || (records.length === 0 && section.phase.id === "growing"),
-    );
-  }, [records, collapseMode, t, useLayerPhases]);
+    })
+      .map((section) => ({
+        ...section,
+        groups: section.groups.filter((g) => {
+          if (collapseMode !== "week") return true;
+          const weekNo = Number(g.key.replace("week-", ""));
+          return Number.isFinite(weekNo) ? weekNo >= flockBookMinWeek : true;
+        }),
+      }))
+      .filter(
+        (section) =>
+          section.groups.length > 0 ||
+          (records.length === 0 && section.phase.id === "growing" && flockBookMinWeek <= 17),
+      );
+  }, [records, collapseMode, t, useLayerPhases, recordBook, flockBookMinWeek]);
 
   const parseTypeFieldsFromStrings = useCallback(
     (source: Record<string, string>, defs: MitraTypeFieldDef[]): Record<string, number | string> => {
@@ -378,8 +458,11 @@ export default function ShedBookScreen() {
 
   const openAddEntry = () => {
     const opening = latestFlockSize(book);
-    // First record uses hatch date (Day 1). Later records continue from the last saved day.
-    const nextDate = nextEntryDate(book);
+    // First row: entry milestone day (GPD/PPD/HHD) or hatch Day 1. Later rows continue from last saved day.
+    const nextDate =
+      records.length > 0
+        ? nextEntryDate({ ...book, dailyRecords: records })
+        : calendarDateForAgeDay(book.hatchDate, flockBookMinAgeDay);
     setEditing(null);
     setDate(nextDate);
     syncPeriodFromDate(nextDate);
@@ -396,6 +479,7 @@ export default function ShedBookScreen() {
   };
 
   const openEditEntry = (record: ShedDailyRecord) => {
+    if (dailyProfile === "layer_like" && record.dayNumber < flockBookMinAgeDay) return;
     setEditing(record);
     setPeriod(record.period);
     setDate(record.date);
@@ -411,9 +495,16 @@ export default function ShedBookScreen() {
     setEntryOpen(true);
   };
 
+  const syncHenHousedFromChicksTransport = (chicksRaw: string, transportRaw: string) => {
+    const chicks = Number(chicksRaw) || 0;
+    const transport = Number(transportRaw) || 0;
+    setHenHoused(String(Math.max(0, chicks - transport)));
+  };
+
   const openSetup = () => {
     setHatchDate(book.hatchDate || new Date().toISOString().slice(0, 10));
     setChicksReceived(String(book.chicksReceived || ""));
+    setTransportMortality(String(book.transportMortality ?? 0));
     setProprietor(book.proprietor || "");
     setHenHoused(String(book.henHoused || book.chicksReceived || ""));
     setSetupPeriod(book.period || "growing");
@@ -426,20 +517,22 @@ export default function ShedBookScreen() {
       setMessage(t("Enter a full hatch date like 2026/11/20."));
       return;
     }
+    const chicks = Number(chicksReceived) || 0;
+    const transport = Number(transportMortality) || 0;
     const nextBook = emptyFlockBook({
       ...book,
       hatchDate: hatchDate.trim(),
-      chicksReceived: Number(chicksReceived) || 0,
+      chicksReceived: chicks,
+      transportMortality: transport,
       proprietor: proprietor.trim(),
-      henHoused: Number(henHoused) || Number(chicksReceived) || 0,
+      henHoused: Number(henHoused) || Math.max(0, chicks - transport),
       period: setupPeriod,
       dailyRecords: book.dailyRecords,
     });
     try {
       if (liveApi) {
-        const saved = await saveMitraFlockSetup(unitId || farm.id, nextBook);
-        setFarm(saved.farm);
-        setShed(saved.shed);
+        await saveMitraFlockSetup(unitId || farm.id, nextBook);
+        await refresh();
       } else {
         const nextShed = { ...shed, flockBook: nextBook };
         const nextFarm = await updateShedInFarm(farm, nextShed);
@@ -479,14 +572,21 @@ export default function ShedBookScreen() {
       typeData: Object.keys(typeData).length ? typeData : undefined,
     });
 
+    if (dailyProfile === "layer_like" && record.dayNumber < flockBookMinAgeDay) {
+      setMessage(
+        t("Daily records before your flock start week cannot be added. Open weeks from your entry date onward."),
+      );
+      return;
+    }
+
     try {
       if (liveApi) {
-        const saved = await saveMitraDailyEntry(unitId || farm.id, record, {
-          isEdit: Boolean(editing),
+        const isScaffoldEdit = editing?.id.startsWith("scaffold-");
+        await saveMitraDailyEntry(unitId || farm.id, record, {
+          isEdit: Boolean(editing) && !isScaffoldEdit,
           farmType,
         });
-        setFarm(saved.farm);
-        setShed(saved.shed);
+        await refresh();
       } else {
         const without = book.dailyRecords.filter((item) => item.id !== record.id);
         const phase = resolvePhase(record.dayNumber);
@@ -511,11 +611,12 @@ export default function ShedBookScreen() {
 
   const deleteEntry = async (record: ShedDailyRecord) => {
     if (!farm || !shed) return;
+    if (dailyProfile === "layer_like" && record.dayNumber < flockBookMinAgeDay) return;
     try {
       if (liveApi) {
-        const saved = await removeMitraDailyEntry(unitId || farm.id, record.id);
-        setFarm(saved.farm);
-        setShed(saved.shed);
+        if (record.id.startsWith("scaffold-")) return;
+        await removeMitraDailyEntry(unitId || farm.id, record.id);
+        await refresh();
         return;
       }
       const nextBook = { ...book, dailyRecords: book.dailyRecords.filter((item) => item.id !== record.id) };
@@ -576,7 +677,41 @@ export default function ShedBookScreen() {
     }
   };
 
+  const ensureWeekLoaded = useCallback(
+    async (weekNo: number, groupKey: string) => {
+      if (weekNo < flockBookMinWeek) return;
+      if (!liveApi || !params.farmId || !params.shedId || !recordBook || loadedWeeks.has(weekNo)) return;
+      const { day_from, day_to } = dayRangeForWeek(weekNo);
+      setWeekLoadingKey(groupKey);
+      try {
+        const slice = await getRecordBook(params.farmId, params.shedId, {
+          include_days: true,
+          include_weeks: false,
+          day_from,
+          day_to,
+        });
+        const merged = mergeRecordBookMeta(recordBook, slice);
+        setRecordBook(merged);
+        if (shed) {
+          const nextBook = flockBookFromRecordBook(merged, book);
+          setShed({ ...shed, flockBook: nextBook });
+        }
+        setLoadedWeeks((prev) => new Set(prev).add(weekNo));
+      } catch (err) {
+        setMessage(formatApiUserMessage(err, t, { fallback: t("Could not load this week.") }));
+      } finally {
+        setWeekLoadingKey(null);
+      }
+    },
+    [liveApi, params.farmId, params.shedId, recordBook, loadedWeeks, shed, book, t, flockBookMinWeek],
+  );
+
   const toggleGroup = (key: string) => {
+    const willOpen = !expanded[key];
+    if (willOpen && collapseMode === "week" && key.startsWith("week-")) {
+      const weekNo = Number(key.replace("week-", ""));
+      if (Number.isFinite(weekNo)) void ensureWeekLoaded(weekNo, key);
+    }
     setExpanded((current) => ({ ...current, [key]: !current[key] }));
   };
 
@@ -857,7 +992,15 @@ export default function ShedBookScreen() {
                   >
                     <Ionicons color={SHEET_COLORS.ink} name={open ? "chevron-down" : "chevron-forward"} size={16} />
                     <Text style={{ marginLeft: 8, color: SHEET_COLORS.ink, fontFamily: "Poppins_700Bold", fontSize: 11 }}>
-                      {group.label} · {n(group.items.length)} {t("days")}
+                      {group.label}
+                      {collapseMode === "week" && recordBook?.weeks.length
+                        ? (() => {
+                            const w = Number(group.key.replace("week-", ""));
+                            const span = dayRangeForWeek(w);
+                            return ` · ${span.day_to - span.day_from + 1} ${t("days")}`;
+                          })()
+                        : ` · ${n(group.items.length)} ${t("days")}`}
+                      {weekLoadingKey === group.key ? ` · ${t("Loading…")}` : ""}
                     </Text>
                   </Pressable>
                   {open
@@ -869,6 +1012,30 @@ export default function ShedBookScreen() {
                     : null}
                   {/* Week / month consumed totals — always after the block (client sketch). */}
                   {renderGroupSummaryRow(group, cols)}
+                  {collapseMode === "week" && recordBook
+                    ? (() => {
+                        const weekNo = Number(group.key.replace("week-", ""));
+                        const line = weekFooterSummaryLine(weekNo, recordBook);
+                        if (!line) return null;
+                        return (
+                          <View
+                            key={`${group.key}-pdf-footer`}
+                            style={{
+                              width: tableWidth,
+                              backgroundColor: "#E0E7FF",
+                              borderBottomWidth: 1,
+                              borderBottomColor: SHEET_COLORS.grid,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                            }}
+                          >
+                            <Text style={{ color: "#312E81", fontFamily: "Poppins_600SemiBold", fontSize: 10 }} numberOfLines={3}>
+                              {line}
+                            </Text>
+                          </View>
+                        );
+                      })()
+                    : null}
                 </View>
               );
             })}
@@ -917,8 +1084,8 @@ export default function ShedBookScreen() {
           </Pressable>
 
           <ModuleHeader
-            title={farm.name}
-            subtitle={`${shed.name}${farm.place ? ` · ${farm.place}` : ""} · ${recordBookTypeLabel} ${t("record book")}`}
+            title={recordBook?.farm_name ?? farm.name}
+            subtitle={`${recordBook?.shed_name ?? shed.name}${farm.place ? ` · ${farm.place}` : ""} · ${recordBookTypeLabel} ${t("record book")}${recordBook?.hatch_date ? ` · ${recordBook.cycle_days} ${t("days")} / ${recordBook.cycle_weeks} ${t("weeks")}` : ""}`}
             tone="green"
             trailing={
               <Pressable
@@ -955,9 +1122,10 @@ export default function ShedBookScreen() {
               {[
                 ["Hatch date", book.hatchDate || "—"],
                 ["Chicks received", n(book.chicksReceived)],
+                ["Transport mortality", n(book.transportMortality ?? 0)],
                 ["Hen housed", n(book.henHoused)],
                 ["Proprietor", book.proprietor || "—"],
-                ["Live birds", n(latestFlockSize(book))],
+                ["Live birds", n(recordBook?.live_birds ?? latestFlockSize(book))],
               ].map(([label, value]) => (
                 <View key={label} style={{ minWidth: "45%", flexGrow: 1 }}>
                   <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 10, textTransform: "uppercase" }}>{t(label)}</Text>
@@ -1152,7 +1320,24 @@ export default function ShedBookScreen() {
           placeholder="2026/11/20"
           value={hatchDate}
         />
-        <Field keyboardType="numeric" label={t("Chicks received")} onChangeText={setChicksReceived} value={chicksReceived} />
+        <Field
+          keyboardType="numeric"
+          label={t("Chicks received")}
+          onChangeText={(value) => {
+            setChicksReceived(value);
+            syncHenHousedFromChicksTransport(value, transportMortality);
+          }}
+          value={chicksReceived}
+        />
+        <Field
+          keyboardType="numeric"
+          label={t("Transport mortality")}
+          onChangeText={(value) => {
+            setTransportMortality(value);
+            syncHenHousedFromChicksTransport(chicksReceived, value);
+          }}
+          value={transportMortality}
+        />
         <Field keyboardType="numeric" label={t("Hen housed")} onChangeText={setHenHoused} value={henHoused} />
         <Field label={t("Proprietor")} onChangeText={setProprietor} value={proprietor} />
         <Text style={{ marginBottom: 8, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>{t("Default period")}</Text>

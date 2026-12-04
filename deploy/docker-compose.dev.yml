@@ -29,7 +29,7 @@ services:
       CHOKIDAR_USEPOLLING: "true"
       WATCHPACK_POLLING: "true"
       METRO_DOCKER: "1"
-    command: sh -c "if [ ! -d node_modules/expo ]; then npm install; fi; node deploy/poll-touch.js & exec npx expo start --web --host lan --port 8081"
+    command: sh -c "if [ ! -d node_modules/expo ]; then npm install; fi; node deploy/poll-touch.js & exec npx expo start --web --host lan --port 8081 --clear"
     healthcheck:
       test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:8081/',r=>process.exit(0)).on('error',()=>process.exit(1))\""]
       interval: 15s

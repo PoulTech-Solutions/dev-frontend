@@ -22,7 +22,7 @@ export function FormModal({
   const { height } = useWindowDimensions();
   const large = size === "large";
   const maxWidth = large ? 760 : 460;
-  const maxBodyHeight = Math.min(height * (large ? 0.78 : 0.7), large ? 640 : 420);
+  const maxBodyHeight = Math.min(height * (large ? 0.85 : 0.7), large ? 720 : 420);
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>

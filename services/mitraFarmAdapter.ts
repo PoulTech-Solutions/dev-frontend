@@ -2,6 +2,7 @@ import {
   calcFeedPerBirdG,
   calcLayPercent,
   dayNumberFromHatch,
+  latestFlockSize,
   sortRecords,
 } from "../utils/farmRecordCalc";
 import { resolvePhase } from "../utils/farmRecordPhases";
@@ -19,12 +20,20 @@ import {
 } from "../utils/farmRecordTypes";
 import type { FarmPortfolioSummary, SavedFarm, SavedShed } from "./localRecords";
 import {
+  dayRangeForWeek,
+  flockBookFromRecordBook,
+  mergeRecordBookMeta,
+  weekNoFromAgeDay,
+} from "../utils/recordBookApi";
+import { recordBookStartAgeDay } from "../utils/layerFlockSetup";
+import {
   addMitraShed,
   createMitraFarm,
   deleteDailyRecord,
   deleteMitraFarm,
   getFarmUnit,
   getMitraFarm,
+  getRecordBook,
   listAllDailyRecords,
   listMitraFarms,
   type FarmUnit,
@@ -33,6 +42,7 @@ import {
   type HatcheryBatch,
   type MitraDailyRecord,
   type MitraFarm,
+  type RecordBookResponse,
   type ShedCreateRequest,
   updateDailyRecord,
   updateFarmUnit,
@@ -169,11 +179,15 @@ export function unitToFlockBook(unit: FarmUnit, daily: MitraDailyRecord[]): Shed
   const hatchDate = unit.hatch_date || new Date().toISOString().slice(0, 10);
   const records = sortRecords(daily.map((row) => mitraRecordToShedDaily(row, hatchDate, unit.farm_type)));
   const last = records[records.length - 1];
+  const chicks = unit.chicks_received ?? unit.birds_placed ?? 0;
+  const transport = unit.transport_mortality ?? 0;
+  const hen = unit.birds_placed ?? Math.max(0, chicks - transport);
   return emptyFlockBook({
     hatchDate,
-    chicksReceived: unit.birds_placed ?? 0,
+    chicksReceived: chicks,
+    transportMortality: transport,
     proprietor: unit.proprietor ?? "",
-    henHoused: unit.birds_placed ?? 0,
+    henHoused: hen,
     period: last?.period ?? "growing",
     dailyRecords: records,
   });
@@ -181,7 +195,13 @@ export function unitToFlockBook(unit: FarmUnit, daily: MitraDailyRecord[]): Shed
 
 export function unitToSavedShed(unit: FarmUnit, daily: MitraDailyRecord[] = []): SavedShed {
   const book = unitToFlockBook(unit, daily);
-  const birds = String(unit.birds_placed ?? book.henHoused ?? 0);
+  const live =
+    unit.live_birds != null
+      ? unit.live_birds
+      : book.dailyRecords.length
+        ? latestFlockSize(book)
+        : book.henHoused || unit.birds_placed || 0;
+  const birds = String(live);
   return {
     id: unit.id,
     name: unit.name,
@@ -269,21 +289,60 @@ export async function loadMitraFarms(): Promise<SavedFarm[]> {
 
 export async function loadMitraFarmShed(
   unitId: string,
-): Promise<{ farm: SavedFarm; shed: SavedShed; unit: FarmUnit } | null> {
-  const [unit, daily] = await Promise.all([getFarmUnit(unitId), listAllDailyRecords(unitId)]);
+): Promise<{ farm: SavedFarm; shed: SavedShed; unit: FarmUnit; recordBook?: RecordBookResponse } | null> {
+  const unit = await getFarmUnit(unitId);
+  let recordBook: RecordBookResponse | undefined;
+  let flockBook: ShedFlockBook;
+  const dailyFallback = await listAllDailyRecords(unitId);
+  const fallbackBook = unitToFlockBook(unit, dailyFallback);
+
+  if (unit.hatch_date && unit.farm_type === "layer") {
+    try {
+      const startAge = recordBookStartAgeDay(unit);
+      const weekNo = weekNoFromAgeDay(startAge);
+      const { day_from, day_to } = dayRangeForWeek(weekNo);
+      recordBook = await getRecordBook(unit.farm_id, unitId, {
+        include_days: false,
+        include_weeks: true,
+        day_from: 1,
+        day_to: 7,
+      });
+      const weekSlice = await getRecordBook(unit.farm_id, unitId, {
+        include_days: true,
+        include_weeks: false,
+        day_from,
+        day_to,
+      });
+      recordBook = mergeRecordBookMeta(recordBook, weekSlice);
+      flockBook = flockBookFromRecordBook(recordBook, fallbackBook);
+      flockBook.hatcheryBatches = fallbackBook.hatcheryBatches;
+    } catch {
+      flockBook = fallbackBook;
+    }
+  } else {
+    flockBook = fallbackBook;
+  }
+
   const mitraFarm = await getMitraFarm(unit.farm_id);
-  const farm = mitraFarmToSavedFarm(mitraFarm, new Map([[unit.id, daily]]));
-  const shed = farm.sheds.find((s) => s.id === unit.id) ?? unitToSavedShed(unit, daily);
-  // Prefer full flock book on the matching shed; farmType follows this shed.
-  const shedWithBook = { ...shed, flockBook: unitToFlockBook(unit, daily) };
+  const farm = mitraFarmToSavedFarm(mitraFarm, new Map([[unit.id, dailyFallback]]));
+  const shed = farm.sheds.find((s) => s.id === unit.id) ?? unitToSavedShed(unit, dailyFallback);
+  const birds =
+    recordBook?.live_birds != null
+      ? String(recordBook.live_birds)
+      : unit.live_birds != null
+        ? String(unit.live_birds)
+        : shed.birds;
+  const shedWithBook = { ...shed, birds, flockBook };
   return {
     farm: {
       ...farm,
+      name: recordBook?.farm_name ?? farm.name,
       farmType: unit.farm_type,
       sheds: farm.sheds.map((s) => (s.id === unit.id ? shedWithBook : s)),
     },
-    shed: shedWithBook,
+    shed: { ...shedWithBook, name: recordBook?.shed_name ?? shed.name },
     unit,
+    recordBook,
   };
 }
 
@@ -294,10 +353,16 @@ export async function createMitraFarmUnit(input: {
   contact_phone: string;
   state: string;
   district: string;
+  tehsil?: string;
   village_city?: string;
   pincode?: string;
+  address_line1?: string;
+  notes?: string;
   birds_placed?: number;
   hatch_date?: string;
+  grower_purchase_date?: string;
+  pullet_purchase_date?: string;
+  hen_housed_date?: string;
   proprietor?: string;
 }): Promise<SavedFarm> {
   const body: FarmUnitCreateRequest = {
@@ -306,10 +371,16 @@ export async function createMitraFarmUnit(input: {
     contact_phone: input.contact_phone.trim(),
     state: input.state.trim(),
     district: input.district.trim(),
+    tehsil: input.tehsil?.trim() || null,
     village_city: input.village_city?.trim() || input.place?.trim() || null,
     pincode: input.pincode?.trim() || null,
+    address_line1: input.address_line1?.trim() || null,
+    notes: input.notes?.trim() || null,
     birds_placed: input.birds_placed ?? null,
     hatch_date: input.hatch_date || null,
+    grower_purchase_date: input.grower_purchase_date || null,
+    pullet_purchase_date: input.pullet_purchase_date || null,
+    hen_housed_date: input.hen_housed_date || null,
     proprietor: input.proprietor?.trim() || null,
   };
   const farm = await createMitraFarm(body);
@@ -322,6 +393,9 @@ export async function addMitraShedToFarm(
     farm_type?: FarmUnitType;
     birds_placed?: number;
     hatch_date?: string;
+    grower_purchase_date?: string;
+    pullet_purchase_date?: string;
+    hen_housed_date?: string;
     proprietor?: string;
   },
 ): Promise<SavedFarm> {
@@ -329,6 +403,9 @@ export async function addMitraShedToFarm(
     farm_type: input.farm_type ?? "layer",
     birds_placed: input.birds_placed ?? null,
     hatch_date: input.hatch_date || null,
+    grower_purchase_date: input.grower_purchase_date || null,
+    pullet_purchase_date: input.pullet_purchase_date || null,
+    hen_housed_date: input.hen_housed_date || null,
     proprietor: input.proprietor?.trim() || null,
   };
   await addMitraShed(farmId, body);
@@ -344,9 +421,14 @@ export async function saveMitraFlockSetup(
   unitId: string,
   book: ShedFlockBook,
 ): Promise<{ farm: SavedFarm; shed: SavedShed }> {
+  const chicks = book.chicksReceived || book.henHoused || 0;
+  const transport = book.transportMortality ?? 0;
+  const hen = book.henHoused || Math.max(0, chicks - transport);
   await updateFarmUnit(unitId, {
     hatch_date: book.hatchDate,
-    birds_placed: book.chicksReceived || book.henHoused || 0,
+    chicks_received: chicks,
+    transport_mortality: transport,
+    birds_placed: hen,
     proprietor: book.proprietor || null,
   });
   const loaded = await loadMitraFarmShed(unitId);

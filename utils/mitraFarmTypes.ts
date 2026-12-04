@@ -4,7 +4,19 @@ export type FarmTypeOption = {
   value: FarmUnitType;
   supportsDailyRecords: boolean;
   maxCycleDays?: number;
+  /** When false, chip is visible but not choosable (e.g. Add farm rollout). */
+  selectable?: boolean;
 };
+
+/** Only this type can be selected on Add farm until multi-type rollout (v1). */
+export const ADD_FARM_ENABLED_FARM_TYPE: FarmUnitType = "layer";
+
+export function withAddFarmTypeAvailability(options: FarmTypeOption[]): FarmTypeOption[] {
+  return options.map((opt) => ({
+    ...opt,
+    selectable: opt.value === ADD_FARM_ENABLED_FARM_TYPE,
+  }));
+}
 
 /** Fallback when API is unreachable; keep in sync with backend `FarmUnitType`. */
 export const FALLBACK_FARM_TYPE_OPTIONS: FarmTypeOption[] = [

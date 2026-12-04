@@ -27,11 +27,92 @@ export interface FarmUnit {
   address_line1?: string | null;
   notes?: string | null;
   hatch_date?: string | null;
+  grower_purchase_date?: string | null;
+  pullet_purchase_date?: string | null;
+  hen_housed_date?: string | null;
+  flock_entry_anchor?: "hatch" | "gpd" | "ppd" | "hhd" | null;
+  record_book_start_age_day?: number;
+  chicks_received?: number | null;
+  transport_mortality?: number;
   birds_placed?: number | null;
+  live_birds?: number | null;
   proprietor?: string | null;
   created_at: string;
   updated_at: string;
 }
+
+export interface RecordBookWeekFooter {
+  ending_flock: number;
+  total_mortality: number;
+  total_feed_kg: number;
+  avg_feed_per_bird_g: number;
+  total_egg_numbers: number;
+  avg_lay_percent: number;
+  hhp_percent: number;
+  ecm: number;
+  std_feed_g: number;
+  std_bwt_g: number;
+  std_prod_percent: number;
+}
+
+export interface RecordBookWeekBlock {
+  week_no: number;
+  label: string;
+  phase_id: string;
+  day_from: number;
+  day_to: number;
+  footer: RecordBookWeekFooter;
+}
+
+export interface RecordBookDayRow {
+  record_date: string;
+  age_days: number;
+  week_no: number;
+  phase_id: string;
+  opening_birds: number;
+  mortality: number;
+  closing_birds: number;
+  feed_kg?: number | null;
+  feed_g_per_bird?: number | null;
+  egg_numbers?: number | null;
+  egg_trays?: number | null;
+  lay_percent?: number | null;
+  record_id?: string | null;
+  filled: boolean;
+  remarks?: string | null;
+}
+
+export interface RecordBookResponse {
+  farm_id: string;
+  farm_name: string;
+  unit_id: string;
+  shed_name: string;
+  farm_type: string;
+  hatch_date: string | null;
+  grower_purchase_date?: string | null;
+  pullet_purchase_date?: string | null;
+  hen_housed_date?: string | null;
+  flock_entry_anchor?: string | null;
+  record_book_start_age_day?: number;
+  cycle_days: number;
+  cycle_weeks: number;
+  chicks_received: number | null;
+  transport_mortality: number;
+  hen_housed: number;
+  proprietor: string | null;
+  live_birds: number;
+  slice_day_from?: number | null;
+  slice_day_to?: number | null;
+  days: RecordBookDayRow[];
+  weeks: RecordBookWeekBlock[];
+}
+
+export type RecordBookQuery = {
+  include_days?: boolean;
+  include_weeks?: boolean;
+  day_from?: number;
+  day_to?: number;
+};
 
 export interface FarmUnitListResponse {
   items: FarmUnit[];
@@ -74,6 +155,11 @@ export interface FarmUnitCreateRequest {
   address_line1?: string | null;
   notes?: string | null;
   hatch_date?: string | null;
+  grower_purchase_date?: string | null;
+  pullet_purchase_date?: string | null;
+  hen_housed_date?: string | null;
+  chicks_received?: number | null;
+  transport_mortality?: number | null;
   birds_placed?: number | null;
   proprietor?: string | null;
 }
@@ -83,6 +169,9 @@ export type FarmCreateRequest = FarmUnitCreateRequest;
 export interface ShedCreateRequest {
   farm_type: FarmUnitType;
   hatch_date?: string | null;
+  grower_purchase_date?: string | null;
+  pullet_purchase_date?: string | null;
+  hen_housed_date?: string | null;
   birds_placed?: number | null;
   proprietor?: string | null;
   notes?: string | null;
@@ -227,12 +316,28 @@ export interface FarmTypeListResponse {
 }
 
 export interface TrashedFarmUnit extends FarmUnit {
+  farm_name?: string | null;
   deleted_at: string;
   restore_until: string;
 }
 
 export interface FarmUnitTrashListResponse {
   items: TrashedFarmUnit[];
+  restore_days: number;
+}
+
+export interface TrashedFarm {
+  id: string;
+  name: string;
+  state: string;
+  district: string;
+  village_city?: string | null;
+  deleted_at: string;
+  restore_until: string;
+}
+
+export interface FarmTrashListResponse {
+  items: TrashedFarm[];
   restore_days: number;
 }
 
@@ -414,6 +519,20 @@ export async function deleteMitraFarm(farmId: string): Promise<void> {
   await api.delete(`/mitra/farms/${farmId}`);
 }
 
+export async function listTrashedFarms(): Promise<FarmTrashListResponse> {
+  const { data } = await api.get<FarmTrashListResponse>("/mitra/farms/trash");
+  return data;
+}
+
+export async function restoreMitraFarm(farmId: string): Promise<MitraFarm> {
+  const { data } = await api.post<MitraFarm>(`/mitra/farms/${farmId}/restore`);
+  return data;
+}
+
+export async function purgeMitraFarm(farmId: string): Promise<void> {
+  await api.delete(`/mitra/farms/${farmId}/purge`);
+}
+
 export async function addMitraShed(farmId: string, body: ShedCreateRequest): Promise<FarmUnit> {
   const { data } = await api.post<FarmUnit>(`/mitra/farms/${farmId}/sheds`, body);
   return data;
@@ -426,6 +545,22 @@ export async function listFarmUnits(): Promise<FarmUnitListResponse> {
 
 export async function getFarmUnit(unitId: string): Promise<FarmUnit> {
   const { data } = await api.get<FarmUnit>(`/mitra/units/${unitId}`);
+  return data;
+}
+
+export async function getRecordBook(
+  farmId: string,
+  unitId: string,
+  query?: RecordBookQuery,
+): Promise<RecordBookResponse> {
+  const { data } = await api.get<RecordBookResponse>(`/mitra/farms/${farmId}/units/${unitId}/record-book`, {
+    params: query,
+  });
+  return data;
+}
+
+export async function getRecordBookByUnit(unitId: string, query?: RecordBookQuery): Promise<RecordBookResponse> {
+  const { data } = await api.get<RecordBookResponse>(`/mitra/units/${unitId}/record-book`, { params: query });
   return data;
 }
 

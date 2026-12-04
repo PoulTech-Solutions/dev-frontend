@@ -40,6 +40,7 @@ export interface ShedFlockBook {
   birdType: "layer";
   hatchDate: string;
   chicksReceived: number;
+  transportMortality?: number;
   proprietor: string;
   henHoused: number;
   period: LayerPeriod;

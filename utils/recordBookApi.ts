@@ -1,0 +1,114 @@
+import type { RecordBookResponse } from "../services/mitraService";
+import type { LayerPeriod, ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
+import { calcFeedPerBirdG, calcLayPercent, sortRecords } from "./farmRecordCalc";
+
+export const RECORD_BOOK_CYCLE_DAYS = 714;
+export const RECORD_BOOK_CYCLE_WEEKS = 102;
+
+function layerPeriod(phaseId: string): LayerPeriod {
+  return phaseId === "growing" ? "growing" : "laying";
+}
+
+export function dayRangeForWeek(weekNo: number): { day_from: number; day_to: number } {
+  const day_from = (weekNo - 1) * 7 + 1;
+  const day_to = Math.min(weekNo * 7, RECORD_BOOK_CYCLE_DAYS);
+  return { day_from, day_to };
+}
+
+export function ageDayFromHatch(hatchDate: string, asOf = new Date()): number {
+  if (!hatchDate) return 1;
+  const hatch = new Date(`${hatchDate}T12:00:00`);
+  const ref = new Date(asOf);
+  ref.setHours(12, 0, 0, 0);
+  const diff = Math.round((ref.getTime() - hatch.getTime()) / 86_400_000);
+  return Math.max(1, Math.min(RECORD_BOOK_CYCLE_DAYS, diff + 1));
+}
+
+export function weekNoFromAgeDay(ageDay: number): number {
+  return Math.max(1, Math.min(RECORD_BOOK_CYCLE_WEEKS, Math.ceil(ageDay / 7)));
+}
+
+/** Calendar date for flock age day N (Day 1 = hatch date). */
+export function calendarDateForAgeDay(hatchDate: string, ageDay: number): string {
+  const hatch = hatchDate?.trim();
+  if (!hatch) return new Date().toISOString().slice(0, 10);
+  const date = new Date(`${hatch}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return hatch;
+  date.setDate(date.getDate() + Math.max(0, ageDay - 1));
+  return date.toISOString().slice(0, 10);
+}
+
+export function mapRecordBookDays(days: RecordBookResponse["days"]): ShedDailyRecord[] {
+  return days.map((row) => {
+    const feedKg = row.feed_kg ?? 0;
+    const flockSize = row.opening_birds;
+    const eggNumbers = row.egg_numbers ?? undefined;
+    const eggTrays = row.egg_trays ?? undefined;
+    const period = layerPeriod(row.phase_id);
+    return {
+      id: row.record_id ?? `scaffold-${row.age_days}`,
+      date: row.record_date,
+      dayNumber: row.age_days,
+      period,
+      flockSize,
+      mortality: row.mortality,
+      feedKg,
+      feedPerBirdG: row.feed_g_per_bird ?? calcFeedPerBirdG(feedKg, flockSize),
+      eggTrays: period === "laying" ? eggTrays : undefined,
+      eggNumbers: period === "laying" ? eggNumbers : undefined,
+      layPercent:
+        period === "laying"
+          ? row.lay_percent ?? (eggNumbers != null ? calcLayPercent(eggNumbers, flockSize) : undefined)
+          : undefined,
+      remark: row.filled ? row.remarks ?? undefined : undefined,
+    };
+  });
+}
+
+export function flockBookFromRecordBook(rb: RecordBookResponse, prev?: ShedFlockBook): ShedFlockBook {
+  const mergedDays = sortRecords(mapRecordBookDays(rb.days));
+  const prevRecords = prev?.dailyRecords ?? [];
+  const byDay = new Map(prevRecords.map((row) => [row.dayNumber, row]));
+  for (const row of mergedDays) {
+    byDay.set(row.dayNumber, row);
+  }
+  const dailyRecords = sortRecords([...byDay.values()]);
+  return {
+    birdType: "layer",
+    hatchDate: rb.hatch_date ?? prev?.hatchDate ?? "",
+    chicksReceived: rb.chicks_received ?? prev?.chicksReceived ?? 0,
+    transportMortality: rb.transport_mortality ?? 0,
+    proprietor: rb.proprietor ?? prev?.proprietor ?? "",
+    henHoused: rb.hen_housed ?? prev?.henHoused ?? 0,
+    period: dailyRecords[dailyRecords.length - 1]?.period ?? prev?.period ?? "growing",
+    dailyRecords,
+    hatcheryBatches: prev?.hatcheryBatches,
+  };
+}
+
+export function mergeRecordBookMeta(
+  base: RecordBookResponse | null,
+  slice: RecordBookResponse,
+): RecordBookResponse {
+  if (!base) return slice;
+  const dayMap = new Map(base.days.map((row) => [row.age_days, row]));
+  for (const row of slice.days) {
+    dayMap.set(row.age_days, row);
+  }
+  return {
+    ...slice,
+    days: [...dayMap.values()].sort((a, b) => a.age_days - b.age_days),
+    weeks: slice.weeks.length ? slice.weeks : base.weeks,
+  };
+}
+
+export function weekFooterSummaryLine(
+  weekNo: number,
+  rb: RecordBookResponse | null,
+): string | null {
+  if (!rb) return null;
+  const week = rb.weeks.find((item) => item.week_no === weekNo);
+  if (!week) return null;
+  const f = week.footer;
+  return `${week.label} · flock ${f.ending_flock} · mort ${f.total_mortality} · feed ${f.total_feed_kg} kg · ECM ${f.ecm} · HHP ${f.hhp_percent}% · std feed ${f.std_feed_g}g · std prod ${f.std_prod_percent}%`;
+}

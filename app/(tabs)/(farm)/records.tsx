@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FarmUnitTypeSelect } from "../../../components/farm/FarmUnitTypeSelect";
+import { LayerFlockSetupFields, resetLayerFlockForm } from "../../../components/farm/LayerFlockSetupFields";
+import { LocationCascade } from "../../../components/profile/LocationCascade";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
@@ -16,8 +18,12 @@ import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
   useMitraFarmTypes,
+  useDeleteMitraUnit,
+  useMitraTrashedFarms,
   useMitraTrashedUnits,
+  usePurgeMitraFarm,
   usePurgeMitraUnit,
+  useRestoreMitraFarm,
   useRestoreMitraUnit,
 } from "../../../hooks/useMitra";
 import {
@@ -33,10 +39,12 @@ import { formatMitraUserMessage } from "../../../utils/apiErrors";
 import { confirmDestructive, confirmPermanentDelete } from "../../../utils/confirmDialog";
 import { useLanguage } from "../../../utils/i18n";
 import {
-  birdsPlacedFieldForType,
+  ADD_FARM_ENABLED_FARM_TYPE,
   FALLBACK_FARM_TYPE_OPTIONS,
   recordBookSubtitleKey,
+  withAddFarmTypeAvailability,
 } from "../../../utils/mitraFarmTypes";
+import { layerFlockPayloadFromForm, validateLayerFlockForm, type LayerFlockFormState } from "../../../utils/layerFlockSetup";
 import { canDeleteMitra, canWriteMitra } from "../../../utils/permissions";
 
 export default function FarmRecordsScreen() {
@@ -57,8 +65,12 @@ export default function FarmRecordsScreen() {
   const phone = user?.phone?.replace(/\D/g, "") ?? "";
   const farmTypesQuery = useMitraFarmTypes(liveApi);
   const trashQuery = useMitraTrashedUnits(liveApi && canDelete);
+  const farmTrashQuery = useMitraTrashedFarms(liveApi && canDelete);
+  const deleteUnit = useDeleteMitraUnit();
   const restoreUnit = useRestoreMitraUnit();
   const purgeUnit = usePurgeMitraUnit();
+  const restoreFarmProfile = useRestoreMitraFarm();
+  const purgeFarmProfileMutation = usePurgeMitraFarm();
   const [farms, setFarms] = useState<SavedFarm[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [farmOpen, setFarmOpen] = useState(false);
@@ -71,13 +83,16 @@ export default function FarmRecordsScreen() {
   const [place, setPlace] = useState("");
   const [stateName, setStateName] = useState(user?.state ?? "");
   const [district, setDistrict] = useState(user?.district ?? "");
+  const [tehsil, setTehsil] = useState(user?.tehsil ?? "");
+  const [pincode, setPincode] = useState(user?.pincode ?? "");
+  const [addressLine1, setAddressLine1] = useState("");
   const [contactPhone, setContactPhone] = useState(phone.length >= 10 ? phone.slice(-10) : "");
-  const [birdsPlaced, setBirdsPlaced] = useState("");
   const [shedName, setShedName] = useState("");
   const [birds, setBirds] = useState("");
   const [age, setAge] = useState("");
   const [eggs, setEggs] = useState("");
   const [note, setNote] = useState("");
+  const [flockForm, setFlockForm] = useState<LayerFlockFormState>(() => resetLayerFlockForm());
   const columns = width >= 900 ? 3 : width >= 560 ? 2 : 1;
   const maxUnits = farmTypesQuery.data?.max_units_per_owner ?? 10;
   const typeOptions = useMemo(() => {
@@ -90,7 +105,24 @@ export default function FarmRecordsScreen() {
     }
     return FALLBACK_FARM_TYPE_OPTIONS;
   }, [farmTypesQuery.data?.items]);
-  const birdsField = birdsPlacedFieldForType(farmType);
+  const addFarmTypeOptions = useMemo(() => withAddFarmTypeAvailability(typeOptions), [typeOptions]);
+  const addShedTypeOptions = useMemo(() => withAddFarmTypeAvailability(typeOptions), [typeOptions]);
+
+  const prefillFarmLocation = useCallback(() => {
+    setStateName(user?.state ?? "");
+    setDistrict(user?.district ?? "");
+    setTehsil(user?.tehsil ?? "");
+    setPincode(user?.pincode ?? "");
+    setContactPhone(phone.length >= 10 ? phone.slice(-10) : "");
+  }, [phone, user?.district, user?.pincode, user?.state, user?.tehsil]);
+
+  const openAddFarmModal = useCallback(() => {
+    setFarmType(ADD_FARM_ENABLED_FARM_TYPE);
+    setAddressLine1("");
+    setFlockForm(resetLayerFlockForm());
+    prefillFarmLocation();
+    setFarmOpen(true);
+  }, [prefillFarmLocation]);
 
   useEffect(() => {
     if (typeOptions.length && !typeOptions.some((item) => item.value === farmType)) {
@@ -136,9 +168,9 @@ export default function FarmRecordsScreen() {
 
   useEffect(() => {
     if (params.addFarm === "1" && (canWrite || !liveApi)) {
-      setFarmOpen(true);
+      openAddFarmModal();
     }
-  }, [params.addFarm, canWrite, liveApi]);
+  }, [params.addFarm, canWrite, liveApi, openAddFarmModal]);
 
   useEffect(() => {
     if (typeof params.farmId === "string" && params.farmId && farms.some((f) => f.id === params.farmId)) {
@@ -176,15 +208,30 @@ export default function FarmRecordsScreen() {
           setSaving(false);
           return;
         }
+        const pin = pincode.trim();
+        if ((stateName.trim() || district.trim() || tehsil.trim()) && pin && !/^[1-9][0-9]{5}$/.test(pin)) {
+          setError(t("Pick a 6-digit pincode from the list."));
+          setSaving(false);
+          return;
+        }
+        const flockError = validateLayerFlockForm(flockForm);
+        if (flockError) {
+          setError(t(flockError));
+          setSaving(false);
+          return;
+        }
+        const flockPayload = layerFlockPayloadFromForm(flockForm);
         const farm = await createMitraFarmUnit({
           name: farmName.trim(),
-          place: place.trim(),
-          farm_type: farmType,
+          farm_type: ADD_FARM_ENABLED_FARM_TYPE,
           contact_phone: contactPhone.trim(),
           state: stateName.trim(),
           district: district.trim(),
-          village_city: place.trim() || undefined,
-          birds_placed: birdsPlaced.trim() ? Number(birdsPlaced) : undefined,
+          tehsil: tehsil.trim() || undefined,
+          village_city: (tehsil.trim() || district.trim()) || undefined,
+          pincode: pin || undefined,
+          address_line1: addressLine1.trim() || undefined,
+          ...flockPayload,
         });
         setFarms((current) => [...current, farm]);
         setSelectedId(farm.id);
@@ -195,7 +242,7 @@ export default function FarmRecordsScreen() {
           name: farmName.trim(),
           place: place.trim(),
           source: "user",
-          farmType,
+          farmType: ADD_FARM_ENABLED_FARM_TYPE,
           sheds: [],
         };
         await saveFarm(farm);
@@ -203,9 +250,11 @@ export default function FarmRecordsScreen() {
         setSelectedId(farm.id);
       }
       setFarmName("");
-      setFarmType("layer");
+      setFarmType(ADD_FARM_ENABLED_FARM_TYPE);
       setPlace("");
-      setBirdsPlaced("");
+      setAddressLine1("");
+      setFlockForm(resetLayerFlockForm());
+      prefillFarmLocation();
       setFarmOpen(false);
     } catch (err) {
       setError(formatMitraUserMessage(err, t));
@@ -214,18 +263,40 @@ export default function FarmRecordsScreen() {
     }
   };
 
-  const moveFarmToTrash = async (farmId: string, farmNameLabel: string) => {
+  const moveFarmToTrash = async (farm: SavedFarm) => {
     if (!liveApi || !canDelete) return;
+    if (farm.sheds.length > 0) {
+      setError(t("Trash each shed first. After that, delete sheds forever in Trash, then delete the farm."));
+      return;
+    }
     const ok = await confirmDestructive({
-      title: t("Move to trash?"),
-      message: `${farmNameLabel}\n\n${t("You can restore this farm within 30 days from Trash.")}`,
+      title: t("Move farm to trash?"),
+      message: `${farm.name}\n\n${t("This removes only the farm profile (no sheds). Restore within 30 days from Trash.")}`,
       confirmLabel: t("Move to trash"),
     });
     if (!ok) return;
     setError("");
     try {
-      await deleteMitraFarmById(farmId);
-      if (selectedId === farmId) setSelectedId(null);
+      await deleteMitraFarmById(farm.id);
+      if (selectedId === farm.id) setSelectedId(null);
+      await refresh();
+      await farmTrashQuery.refetch();
+    } catch (err) {
+      setError(formatMitraUserMessage(err, t));
+    }
+  };
+
+  const moveShedToTrash = async (farmNameLabel: string, shedId: string, shedName: string) => {
+    if (!liveApi || !canDelete) return;
+    const ok = await confirmDestructive({
+      title: t("Move shed to trash?"),
+      message: `${farmNameLabel} · ${shedName}\n\n${t("Record book and shed data move to Trash. Restore within 30 days.")}`,
+      confirmLabel: t("Move to trash"),
+    });
+    if (!ok) return;
+    setError("");
+    try {
+      await deleteUnit.mutateAsync(shedId);
       await refresh();
       await trashQuery.refetch();
     } catch (err) {
@@ -233,7 +304,7 @@ export default function FarmRecordsScreen() {
     }
   };
 
-  const restoreFarm = async (unitId: string) => {
+  const restoreShed = async (unitId: string) => {
     if (!canDelete) return;
     setError("");
     try {
@@ -245,11 +316,11 @@ export default function FarmRecordsScreen() {
     }
   };
 
-  const purgeFarm = async (unitId: string, farmNameLabel: string) => {
+  const purgeShed = async (unitId: string, label: string) => {
     if (!canDelete) return;
     const ok = await confirmPermanentDelete({
-      title: t("Delete forever?"),
-      message: `${farmNameLabel}\n\n${t("This cannot be undone.")}`,
+      title: t("Delete shed forever?"),
+      message: `${label}\n\n${t("This cannot be undone.")}`,
       confirmLabel: t("Delete forever"),
     });
     if (!ok) return;
@@ -257,6 +328,36 @@ export default function FarmRecordsScreen() {
     try {
       await purgeUnit.mutateAsync(unitId);
       await trashQuery.refetch();
+      await refresh();
+    } catch (err) {
+      setError(formatMitraUserMessage(err, t));
+    }
+  };
+
+  const restoreFarmProfileFromTrash = async (farmId: string) => {
+    if (!canDelete) return;
+    setError("");
+    try {
+      await restoreFarmProfile.mutateAsync(farmId);
+      await refresh();
+      await farmTrashQuery.refetch();
+    } catch (err) {
+      setError(formatMitraUserMessage(err, t));
+    }
+  };
+
+  const purgeFarmProfileFromTrash = async (farmId: string, farmNameLabel: string) => {
+    if (!canDelete) return;
+    const ok = await confirmPermanentDelete({
+      title: t("Delete farm forever?"),
+      message: `${farmNameLabel}\n\n${t("This cannot be undone.")}`,
+      confirmLabel: t("Delete forever"),
+    });
+    if (!ok) return;
+    setError("");
+    try {
+      await purgeFarmProfileMutation.mutateAsync(farmId);
+      await farmTrashQuery.refetch();
     } catch (err) {
       setError(formatMitraUserMessage(err, t));
     }
@@ -269,17 +370,24 @@ export default function FarmRecordsScreen() {
         setNote("Farm Mitra needs owner access to add sheds.");
         return;
       }
+      const flockError = validateLayerFlockForm(flockForm);
+      if (flockError) {
+        setError(t(flockError));
+        return;
+      }
       setSaving(true);
       setNote("");
       setError("");
       try {
+        const flockPayload = layerFlockPayloadFromForm(flockForm);
         const next = await addMitraShedToFarm(selected.id, {
-          farm_type: farmType,
-          birds_placed: birds.trim() ? Number(birds) : undefined,
+          farm_type: ADD_FARM_ENABLED_FARM_TYPE,
+          ...flockPayload,
         });
         setFarms((current) => current.map((farm) => (farm.id === next.id ? next : farm)));
         setSelectedId(next.id);
         setBirds("");
+        setFlockForm(resetLayerFlockForm());
         setShedOpen(false);
       } catch (err) {
         setError(formatMitraUserMessage(err, t));
@@ -375,7 +483,7 @@ export default function FarmRecordsScreen() {
                 {canWrite || !liveApi ? (
                   <Pressable
                     accessibilityLabel={t("Add a farm")}
-                    onPress={() => setFarmOpen(true)}
+                    onPress={openAddFarmModal}
                     style={{
                       width: 44,
                       height: 44,
@@ -455,11 +563,14 @@ export default function FarmRecordsScreen() {
                         </View>
                         {liveApi && canDelete ? (
                           <Pressable
-                            accessibilityLabel={t("Move to trash")}
+                            accessibilityLabel={
+                              farm.sheds.length > 0 ? t("Remove sheds before deleting farm") : t("Move farm to trash")
+                            }
+                            disabled={farm.sheds.length > 0}
                             hitSlop={8}
                             onPress={(event) => {
                               event.stopPropagation?.();
-                              void moveFarmToTrash(farm.id, farm.name);
+                              void moveFarmToTrash(farm);
                             }}
                             style={{
                               width: 36,
@@ -467,7 +578,8 @@ export default function FarmRecordsScreen() {
                               alignItems: "center",
                               justifyContent: "center",
                               borderRadius: 10,
-                              backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                              backgroundColor: farm.sheds.length > 0 ? colors.cardSoft : isDark ? colors.cardSoft : "#FEF2F2",
+                              opacity: farm.sheds.length > 0 ? 0.45 : 1,
                             }}
                           >
                             <Ionicons color="#B91C1C" name="trash-outline" size={18} />
@@ -490,6 +602,9 @@ export default function FarmRecordsScreen() {
                         accessibilityLabel={t("Add shed")}
                         onPress={() => {
                           setNote("");
+                          setError("");
+                          setFarmType(ADD_FARM_ENABLED_FARM_TYPE);
+                          setFlockForm(resetLayerFlockForm());
                           setShedOpen(true);
                         }}
                         style={{
@@ -524,6 +639,30 @@ export default function FarmRecordsScreen() {
                             padding: 14,
                           }}
                         >
+                          {liveApi && canDelete ? (
+                            <Pressable
+                              accessibilityLabel={t("Move shed to trash")}
+                              hitSlop={8}
+                              onPress={(event) => {
+                                event.stopPropagation?.();
+                                void moveShedToTrash(selected.name, shed.id, shed.name);
+                              }}
+                              style={{
+                                position: "absolute",
+                                top: 10,
+                                right: 10,
+                                width: 34,
+                                height: 34,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                borderRadius: 10,
+                                backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                                zIndex: 1,
+                              }}
+                            >
+                              <Ionicons color="#B91C1C" name="trash-outline" size={16} />
+                            </Pressable>
+                          ) : null}
                           <PictureSymbol name="chicken" size={64} />
                           <Text style={{ marginTop: 10, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
                             {shed.name}
@@ -544,17 +683,18 @@ export default function FarmRecordsScreen() {
                 </View>
               ) : null}
 
-              {liveApi && (trashQuery.data?.items?.length ?? 0) > 0 ? (
+              {liveApi &&
+              ((trashQuery.data?.items?.length ?? 0) > 0 || (farmTrashQuery.data?.items?.length ?? 0) > 0) ? (
                 <View style={{ marginTop: 28 }}>
                   <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
                     {t("Trash")}
                   </Text>
                   <Text style={{ marginBottom: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                    {t("Restore farms within the restore window, or delete them permanently.")}
+                    {t("Restore sheds or farm profiles within 30 days, or delete them permanently.")}
                   </Text>
-                  {(trashQuery.data?.items ?? []).map((unit) => (
+                  {(farmTrashQuery.data?.items ?? []).map((farm) => (
                     <View
-                      key={unit.id}
+                      key={farm.id}
                       style={{
                         marginBottom: 10,
                         borderRadius: 16,
@@ -564,14 +704,15 @@ export default function FarmRecordsScreen() {
                         padding: 14,
                       }}
                     >
-                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>{unit.name}</Text>
+                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
+                        {farm.name}
+                      </Text>
                       <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                        {farmTypeLabel(unit.farm_type)}
-                        {unit.village_city || unit.district ? ` · ${unit.village_city || unit.district}` : ""}
+                        {t("Farm profile")} · {[farm.village_city, farm.district].filter(Boolean).join(", ")}
                       </Text>
                       <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
                         <Pressable
-                          onPress={() => void restoreFarm(unit.id)}
+                          onPress={() => void restoreFarmProfileFromTrash(farm.id)}
                           style={{
                             flex: 1,
                             minHeight: 40,
@@ -586,7 +727,66 @@ export default function FarmRecordsScreen() {
                           </Text>
                         </Pressable>
                         <Pressable
-                          onPress={() => void purgeFarm(unit.id, unit.name)}
+                          onPress={() => void purgeFarmProfileFromTrash(farm.id, farm.name)}
+                          style={{
+                            flex: 1,
+                            minHeight: 40,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderRadius: 12,
+                            borderWidth: 1,
+                            borderColor: "#FECACA",
+                            backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                          }}
+                        >
+                          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                            {t("Delete forever")}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
+                  {(trashQuery.data?.items ?? []).map((unit) => (
+                    <View
+                      key={unit.id}
+                      style={{
+                        marginBottom: 10,
+                        borderRadius: 16,
+                        borderWidth: 1,
+                        borderColor: colors.line,
+                        backgroundColor: colors.card,
+                        padding: 14,
+                      }}
+                    >
+                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>{unit.name}</Text>
+                      <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                        {unit.farm_name ? `${unit.farm_name} · ` : ""}
+                        {farmTypeLabel(unit.farm_type)}
+                        {unit.village_city || unit.district ? ` · ${unit.village_city || unit.district}` : ""}
+                      </Text>
+                      <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+                        <Pressable
+                          onPress={() => void restoreShed(unit.id)}
+                          style={{
+                            flex: 1,
+                            minHeight: 40,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            borderRadius: 12,
+                            backgroundColor: "#15803D",
+                          }}
+                        >
+                          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                            {t("Restore")}
+                          </Text>
+                        </Pressable>
+                        <Pressable
+                          onPress={() =>
+                            void purgeShed(
+                              unit.id,
+                              unit.farm_name ? `${unit.farm_name} · ${unit.name}` : unit.name,
+                            )
+                          }
                           style={{
                             flex: 1,
                             minHeight: 40,
@@ -612,10 +812,10 @@ export default function FarmRecordsScreen() {
         </View>
       </ScrollView>
 
-      <FormModal onClose={() => setFarmOpen(false)} title={t("Add a farm")} visible={farmOpen}>
+      <FormModal onClose={() => setFarmOpen(false)} size="large" title={t("Add a farm")} visible={farmOpen}>
         <View style={{ gap: 10 }}>
           <TextInput onChangeText={setFarmName} placeholder={t("Farm name")} placeholderTextColor="#94A3B8" style={fieldStyle} value={farmName} />
-          <FarmUnitTypeSelect options={typeOptions} value={farmType} onChange={setFarmType} />
+          <FarmUnitTypeSelect options={addFarmTypeOptions} value={farmType} onChange={setFarmType} />
           {liveApi ? (
             <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
               {t("Creates Shed 1 automatically")} · {t("Up to")} {n(maxUnits)} {t("sheds per account")}
@@ -623,6 +823,10 @@ export default function FarmRecordsScreen() {
           ) : null}
           {liveApi ? (
             <>
+              <LayerFlockSetupFields fieldStyle={fieldStyle} onChange={setFlockForm} value={flockForm} />
+              <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, marginTop: 4 }}>
+                {t("Farm contact and location")}
+              </Text>
               <TextInput
                 onChangeText={setContactPhone}
                 keyboardType="phone-pad"
@@ -631,44 +835,26 @@ export default function FarmRecordsScreen() {
                 style={fieldStyle}
                 value={contactPhone}
               />
-              <TextInput
-                onChangeText={setStateName}
-                placeholder={t("State")}
-                placeholderTextColor="#94A3B8"
-                style={fieldStyle}
-                value={stateName}
+              <LocationCascade
+                district={district}
+                editable
+                onSelect={(item) => {
+                  setStateName(item.state);
+                  setDistrict(item.district);
+                  setTehsil(item.tehsil ?? "");
+                  setPincode(item.pincode);
+                }}
+                pincode={pincode}
+                state={stateName}
+                tehsil={tehsil}
               />
               <TextInput
-                onChangeText={setDistrict}
-                placeholder={t("District")}
+                onChangeText={setAddressLine1}
+                placeholder={t("Delivery note (farm address, landmark)")}
                 placeholderTextColor="#94A3B8"
-                style={fieldStyle}
-                value={district}
+                style={[fieldStyle, { minHeight: 56 }]}
+                value={addressLine1}
               />
-              <TextInput
-                onChangeText={setPlace}
-                placeholder={t("Village / city")}
-                placeholderTextColor="#94A3B8"
-                style={fieldStyle}
-                value={place}
-              />
-              {birdsField.show ? (
-                <View style={{ gap: 4 }}>
-                  <TextInput
-                    onChangeText={setBirdsPlaced}
-                    keyboardType="number-pad"
-                    placeholder={t(birdsField.labelKey)}
-                    placeholderTextColor="#94A3B8"
-                    style={fieldStyle}
-                    value={birdsPlaced}
-                  />
-                  {birdsField.hintKey ? (
-                    <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                      {t(birdsField.hintKey)}
-                    </Text>
-                  ) : null}
-                </View>
-              ) : null}
             </>
           ) : (
             <TextInput onChangeText={setPlace} placeholder={t("Place")} placeholderTextColor="#94A3B8" style={fieldStyle} value={place} />
@@ -704,15 +890,8 @@ export default function FarmRecordsScreen() {
               <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
                 {t("Name is assigned automatically")} (Shed {n((selected?.sheds.length ?? 0) + 1)})
               </Text>
-              <FarmUnitTypeSelect options={typeOptions} value={farmType} onChange={setFarmType} />
-              <TextInput
-                keyboardType="number-pad"
-                onChangeText={setBirds}
-                placeholder={t("Number of birds")}
-                placeholderTextColor="#94A3B8"
-                style={fieldStyle}
-                value={birds}
-              />
+              <FarmUnitTypeSelect options={addShedTypeOptions} value={farmType} onChange={setFarmType} />
+              <LayerFlockSetupFields fieldStyle={fieldStyle} onChange={setFlockForm} value={flockForm} />
             </>
           ) : (
             <>

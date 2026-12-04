@@ -21,8 +21,11 @@ import {
   listGstRateSlabs,
   listHatcheryBatches,
   listTrashedFarmUnits,
+  listTrashedFarms,
   purgeFarmUnit,
+  purgeMitraFarm,
   restoreFarmUnit,
+  restoreMitraFarm,
   updateBillingSale,
   updateExpense,
   updateFarmUnit,
@@ -81,6 +84,16 @@ export function useMitraTrashedUnits(enabled = true) {
   });
 }
 
+export function useMitraTrashedFarms(enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled);
+  return useQuery({
+    queryKey: ["mitra", "farms", "trash"],
+    queryFn: listTrashedFarms,
+    enabled: live,
+    staleTime: 15_000,
+  });
+}
+
 export function useCreateMitraUnit() {
   const qc = useQueryClient();
   return useMutation({
@@ -112,6 +125,27 @@ export function useDeleteMitraUnit() {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function useRestoreMitraFarm() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (farmId: string) => restoreMitraFarm(farmId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms", "trash"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+    },
+  });
+}
+
+export function usePurgeMitraFarm() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (farmId: string) => purgeMitraFarm(farmId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms", "trash"] });
     },
   });
 }
