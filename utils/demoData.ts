@@ -195,15 +195,7 @@ export const DEMO_BOOKINGS = [
   },
 ] as const;
 
-export const DEMO_RAW_MATERIALS = [
-  { id: "soya-doc", name: "Soya DOC", price: 48, unit: "kg" },
-  { id: "maize", name: "Maize", price: 24, unit: "kg" },
-  { id: "dorb", name: "DORB", price: 18, unit: "kg" },
-  { id: "ddgs", name: "DDGS", price: 22, unit: "kg" },
-  { id: "gnte", name: "GNTE", price: 36, unit: "kg" },
-  { id: "mustard", name: "Mustard", price: 52, unit: "kg" },
-  { id: "rapeseed", name: "Rapeseed", price: 49, unit: "kg" },
-] as const;
+export { RAW_MATERIALS as DEMO_RAW_MATERIALS } from "./rawMaterials";
 
 export const DEMO_WALLET = {
   balance: 2450,

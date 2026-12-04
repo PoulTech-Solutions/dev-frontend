@@ -99,25 +99,35 @@ export function SectionTitle({
     }
   };
 
+  const tight = size === "sm";
+
   return (
-    <View style={{ marginBottom: 12 }}>
+    <View style={{ marginBottom: tight ? 8 : 12 }}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>
         <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center" }}>
-          <View style={{ width: 4, height: barHeight, borderRadius: 4, backgroundColor: palette.bar, marginRight: 10 }} />
+          <View
+            style={{
+              width: tight ? 3 : 4,
+              height: barHeight,
+              borderRadius: 4,
+              backgroundColor: palette.bar,
+              marginRight: tight ? 8 : 10,
+            }}
+          />
           <View onLayout={onTitleLayout} style={{ position: "relative", alignSelf: "flex-start", maxWidth: "100%", flexShrink: 1 }}>
             <TitleBrushStroke
               color={isDark ? palette.brushDark : palette.brush}
               colorSoft={isDark ? palette.brush : palette.brush}
-              height={Math.max(brushSize.height + 8, 28)}
-              width={Math.max(brushSize.width + 20, 72)}
+              height={Math.max(brushSize.height + (tight ? 4 : 8), tight ? 22 : 28)}
+              width={Math.max(brushSize.width + (tight ? 14 : 20), 72)}
             />
             <Text
               numberOfLines={2}
               style={{
                 position: "relative",
                 zIndex: 1,
-                paddingHorizontal: 12,
-                paddingVertical: size === "sm" ? 5 : 6,
+                paddingHorizontal: tight ? 8 : 12,
+                paddingVertical: tight ? 3 : 6,
                 color: colors.primary,
                 fontFamily: "Poppins_700Bold",
                 fontSize,
@@ -132,21 +142,36 @@ export function SectionTitle({
         {trailing ? <View style={{ marginLeft: 10 }}>{trailing}</View> : null}
       </View>
       {subtitle ? (
-        <View
-          style={{
-            marginTop: 10,
-            borderRadius: 12,
-            backgroundColor: colors.card,
-            borderWidth: 1,
-            borderColor: isDark ? colors.line : palette.border,
-            paddingHorizontal: 12,
-            paddingVertical: 8,
-          }}
-        >
-          <Text style={{ color: colors.promoText, fontFamily: "Poppins_600SemiBold", fontSize: 13, lineHeight: 19 }}>
+        tight ? (
+          <Text
+            style={{
+              marginTop: 4,
+              marginLeft: 11,
+              color: colors.promoText,
+              fontFamily: "Poppins_500Medium",
+              fontSize: 11,
+              lineHeight: 15,
+            }}
+          >
             {t(subtitle)}
           </Text>
-        </View>
+        ) : (
+          <View
+            style={{
+              marginTop: 10,
+              borderRadius: 12,
+              backgroundColor: colors.card,
+              borderWidth: 1,
+              borderColor: isDark ? colors.line : palette.border,
+              paddingHorizontal: 12,
+              paddingVertical: 8,
+            }}
+          >
+            <Text style={{ color: colors.promoText, fontFamily: "Poppins_600SemiBold", fontSize: 13, lineHeight: 19 }}>
+              {t(subtitle)}
+            </Text>
+          </View>
+        )
       ) : null}
     </View>
   );

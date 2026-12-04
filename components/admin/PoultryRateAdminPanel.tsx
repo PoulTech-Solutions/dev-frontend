@@ -672,6 +672,11 @@ export function PoultryRateAdminPanel() {
             />
 
             {liveDashboard.isLoading ? <ActivityIndicator color={colors.accent} /> : null}
+            {liveDashboard.isError ? (
+              <Text style={{ color: "#B91C1C", fontFamily: REGULAR, fontSize: 11 }}>
+                {t("Could not load live rates for this hub.")}
+              </Text>
+            ) : null}
 
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
               {liveCards.map((item) => {
@@ -707,11 +712,23 @@ export function PoultryRateAdminPanel() {
                       ) : null}
                     </View>
                     <Text style={{ marginTop: 6, color: colors.primary, fontFamily: BOLD, fontSize: 18 }}>
-                      {item.rate?.value ? `₹${item.rate.value}` : "—"}
+                      {(() => {
+                        const live = item.rate?.value?.trim();
+                        const last =
+                          live ||
+                          item.rate?.previousValue?.trim() ||
+                          [...(item.rate?.history ?? [])].reverse().find((n) => Number.isFinite(n));
+                        return last != null && String(last) !== "" ? `₹${last}` : "—";
+                      })()}
                     </Text>
                     {item.rate?.unit ? (
                       <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
                         {item.rate.unit}
+                      </Text>
+                    ) : null}
+                    {item.rate && !item.rate.value?.trim() && (item.rate.previousValue?.trim() || item.rate.history?.length) ? (
+                      <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 9 }}>
+                        {t("No rate for today yet. Showing last published")}
                       </Text>
                     ) : null}
                   </View>
@@ -758,7 +775,7 @@ export function PoultryRateAdminPanel() {
       </Pressable>
 
       {tickerItems.length ? (
-        <View style={{ borderRadius: 14, overflow: "hidden" }}>
+        <View style={{ borderRadius: 14, overflow: "hidden", marginBottom: 4 }}>
           <RateTicker items={tickerItems} />
         </View>
       ) : null}
