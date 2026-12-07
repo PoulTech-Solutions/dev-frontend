@@ -10,7 +10,6 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
-import { ModuleOption } from "../../../components/ui/ModuleOption";
 import { PictureSymbol } from "../../../components/ui/PictureSymbol";
 import { StatusBanner } from "../../../components/ui/StatusBanner";
 import { useAppLayout } from "../../../hooks/useAppLayout";
@@ -425,8 +424,6 @@ export default function FarmRecordsScreen() {
     );
   };
 
-  const billingUnitId = selected?.sheds[0]?.id;
-
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
       <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 28 }}>
@@ -450,25 +447,7 @@ export default function FarmRecordsScreen() {
             />
           ) : (
             <>
-              <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                {t("Billing Software")}
-              </Text>
-              <ModuleOption
-                background="#EFF6FF"
-                color="#1D4ED8"
-                icon="receipt-outline"
-                onPress={() =>
-                  router.push(
-                    (billingUnitId
-                      ? `/(tabs)/(farm)/billing?unitId=${encodeURIComponent(billingUnitId)}`
-                      : "/(tabs)/(farm)/billing") as Href,
-                  )
-                }
-                subtitle={t("Create and share customer invoices")}
-                title={t("Billing Software")}
-              />
-
-              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 22, marginBottom: 12 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4, marginBottom: 12 }}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
                     {t("Farms")}

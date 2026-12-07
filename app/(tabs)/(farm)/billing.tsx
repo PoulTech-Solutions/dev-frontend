@@ -27,17 +27,18 @@ import { formatMitraUserMessage, getApiErrorMessage } from "../../../utils/apiEr
 import { canReadMitra, canWriteMitra } from "../../../utils/permissions";
 import type { InvoiceItem } from "../../../utils/invoiceTypes";
 import {
+  BILL_BOOK_CATEGORIES,
+  billCategory,
+  billEffectiveUnitPrice,
+  billPayableAmount,
+  EGGS_PER_TRAY,
+  type BillBookKind,
+} from "../../../utils/billBookCategories";
+import {
   generateInvoicePdf,
   openInvoicePdf,
   shareInvoicePdf,
 } from "../../../utils/pdfGenerator";
-
-type DraftLine = {
-  key: string;
-  description: string;
-  quantity: string;
-  unitPrice: string;
-};
 
 function formatCurrency(value: number, language: string) {
   return `₹${value.toLocaleString(`${language}-IN`, {
@@ -46,12 +47,10 @@ function formatCurrency(value: number, language: string) {
   })}`;
 }
 
-function formatInvoiceDate(value: string, language: string) {
-  return new Intl.DateTimeFormat(`${language}-IN`, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  }).format(new Date(value));
+function formatInvoiceDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()}`;
 }
 
 function money(value: number | string | null | undefined): number {
@@ -59,27 +58,36 @@ function money(value: number | string | null | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function newDraftLine(seed?: Partial<DraftLine>): DraftLine {
-  return {
-    key: `line-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    description: seed?.description ?? "",
-    quantity: seed?.quantity ?? "1",
-    unitPrice: seed?.unitPrice ?? "",
-  };
+function pad2(value: number) {
+  return String(value).padStart(2, "0");
 }
 
-function parseDraftLines(lines: DraftLine[]): InvoiceItem[] | null {
-  const items: InvoiceItem[] = [];
-  for (const line of lines) {
-    const description = line.description.trim();
-    const quantity = Number(line.quantity);
-    const unitPrice = Number(line.unitPrice);
-    if (!description || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(unitPrice) || unitPrice <= 0) {
-      return null;
-    }
-    items.push({ description, quantity, unitPrice });
-  }
-  return items.length ? items : null;
+/** Display / input format for Bill Book dates. */
+function todayDisplay() {
+  const now = new Date();
+  return `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear()}`;
+}
+
+/** Accepts dd/mm/yyyy (or yy) and returns yyyy-mm-dd for the API, or null if invalid. */
+function toIsoDate(value: string): string | null {
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/);
+  if (!match) return null;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  let year = Number(match[3]);
+  if (year < 100) year += 2000;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return `${year}-${pad2(month)}-${pad2(day)}`;
+}
+
+function maskBillDate(raw: string) {
+  const digits = raw.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
 }
 
 export default function BillingScreen() {
@@ -92,14 +100,16 @@ export default function BillingScreen() {
   const user = useAuthStore((state) => state.user);
   const demoMode = Boolean(user?.id?.startsWith("mock-"));
   const liveApi = useLiveMarketApiEnabled(!demoMode && user?.role !== "customer");
+  const [billKind, setBillKind] = useState<BillBookKind>("eggs");
+  const category = billCategory(billKind);
+  const [billDate, setBillDate] = useState(todayDisplay());
   const [customerName, setCustomerName] = useState(demoMode ? "Aarav Poultry Traders" : "");
-  const [lines, setLines] = useState<DraftLine[]>([
-    newDraftLine(
-      demoMode
-        ? { description: "Layer eggs · trays", quantity: "30", unitPrice: "180" }
-        : { description: "", quantity: "1", unitPrice: "" },
-    ),
-  ]);
+  const [partyAddress, setPartyAddress] = useState("");
+  const [partyContact, setPartyContact] = useState("");
+  const [rateUnit, setRateUnit] = useState(category.defaultRateUnit);
+  const [qtyUnit, setQtyUnit] = useState(category.defaultQtyUnit);
+  const [quantity, setQuantity] = useState(demoMode ? "30" : "1");
+  const [unitPrice, setUnitPrice] = useState(demoMode ? "180" : "");
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [isLoadingInvoices, setIsLoadingInvoices] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
@@ -113,11 +123,23 @@ export default function BillingScreen() {
   const mitraPurchased = user?.mitraPurchased !== false;
   const mitraRead = canReadMitra(user?.backendRole, user?.permissions, mitraPurchased);
   const mitraWrite = canWriteMitra(user?.backendRole, user?.permissions, mitraPurchased);
-  const invoiceTotal = lines.reduce((sum, line) => {
-    const qty = Number(line.quantity) || 0;
-    const price = Number(line.unitPrice) || 0;
-    return sum + qty * price;
-  }, 0);
+  const qtyValue = Number(quantity) || 0;
+  const priceValue = Number(unitPrice) || 0;
+  const invoiceTotal = billPayableAmount({
+    kind: billKind,
+    quantity: qtyValue,
+    rate: priceValue,
+    rateUnit,
+    qtyUnit,
+  });
+  const effectiveUnitPrice = billEffectiveUnitPrice({
+    kind: billKind,
+    rate: priceValue,
+    rateUnit,
+    qtyUnit,
+  });
+  const showEggConversionHint =
+    billKind === "eggs" && invoiceTotal > 0 && Math.abs(invoiceTotal - qtyValue * priceValue) > 0.0001;
 
   const unitsQuery = useMitraUnits(liveApi && !isCustomer && mitraRead);
   const billingQuery = useMitraBilling(selectedUnitId, liveApi && !isCustomer && mitraRead);
@@ -185,10 +207,11 @@ export default function BillingScreen() {
         id: sale.invoice_no,
         userId: user?.id ?? "",
         invoiceNumber: sale.invoice_no,
-        invoiceDate: formatInvoiceDate(sale.sale_date, language),
+        invoiceDate: formatInvoiceDate(sale.sale_date),
         createdAt: sale.created_at,
         customerName: sale.buyer,
         sellerName: user?.name || t("Poultry Farm"),
+        businessName: user?.farmName?.trim() || user?.name || t("Poultry Farm"),
         sellerPhone: user?.phone,
         sellerEmail: user?.email,
         total: money(sale.amount_inr),
@@ -197,26 +220,29 @@ export default function BillingScreen() {
       });
     }
     return [...grouped.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [liveApi, billingQuery.data, language, t, user]);
+  }, [liveApi, billingQuery.data, t, user]);
 
   const displayedInvoices = liveApi ? liveInvoices : invoices;
 
-  const updateLine = (key: string, patch: Partial<DraftLine>) => {
-    setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
-  };
-
-  const addLine = () => {
-    setLines((current) => [...current, newDraftLine()]);
-  };
-
-  const removeLine = (key: string) => {
-    setLines((current) => (current.length <= 1 ? current : current.filter((line) => line.key !== key)));
+  const selectBillKind = (kind: BillBookKind) => {
+    const next = billCategory(kind);
+    setBillKind(kind);
+    setRateUnit(next.defaultRateUnit);
+    setQtyUnit(next.defaultQtyUnit);
+    setMessage("");
   };
 
   const createInvoice = async () => {
-    const items = parseDraftLines(lines);
-    if (!user || !customerName.trim() || !items) {
-      setMessage("Enter a customer and at least one valid item (name, quantity, price).");
+    const qty = Number(quantity);
+    const rate = Number(unitPrice);
+    if (!user || !customerName.trim() || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(rate) || rate <= 0) {
+      setMessage(t("Enter party name, quantity, and rate to create this bill."));
+      setMessageIsError(true);
+      return;
+    }
+
+    if (partyContact.trim() && partyContact.trim().length !== 10) {
+      setMessage(t("Enter a 10-digit contact number."));
       setMessageIsError(true);
       return;
     }
@@ -235,16 +261,49 @@ export default function BillingScreen() {
       return;
     }
 
+    const saleDate = toIsoDate(billDate.trim() || todayDisplay());
+    if (!saleDate) {
+      setMessage(t("Enter the date as dd/mm/yyyy."));
+      setMessageIsError(true);
+      return;
+    }
+
+    const total = billPayableAmount({
+      kind: billKind,
+      quantity: qty,
+      rate,
+      rateUnit,
+      qtyUnit,
+    });
+    const lineUnitPrice = billEffectiveUnitPrice({
+      kind: billKind,
+      rate,
+      rateUnit,
+      qtyUnit,
+    });
+    const description = [
+      t(category.itemLabel),
+      `${qty} ${t(qtyUnit)}`,
+      `${t(rateUnit)} ₹${rate}`,
+      billKind === "eggs" && qtyUnit === "Tray" ? `1 ${t("Tray")} = ${EGGS_PER_TRAY} ${t("Eggs")}` : null,
+      partyAddress.trim() ? partyAddress.trim() : null,
+      partyContact.trim() ? partyContact.trim() : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const items: InvoiceItem[] = [{ description, quantity: qty, unitPrice: lineUnitPrice }];
+
     setMessage("");
     setIsCreating(true);
     const now = new Date();
     const invoiceNumber = `PT-${now.getTime()}`;
-    const total = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
     try {
+      const farmLabel = user.farmName?.trim() || user.name || t("Poultry Farm");
       const invoiceDetails = {
         invoiceNumber,
-        invoiceDate: formatInvoiceDate(now.toISOString(), language),
-        sellerName: user.name || t("Poultry Farm"),
+        invoiceDate: formatInvoiceDate(`${saleDate}T12:00:00`),
+        sellerName: user.name || farmLabel,
+        businessName: farmLabel,
         sellerPhone: user.phone,
         sellerEmail: user.email,
         customerName: customerName.trim(),
@@ -252,23 +311,20 @@ export default function BillingScreen() {
       };
 
       if (liveApi) {
-        for (const item of items) {
-          const lineTotal = item.quantity * item.unitPrice;
-          await createSale.mutateAsync({
-            invoice_no: invoiceNumber,
-            sale_date: now.toISOString().slice(0, 10),
-            buyer: customerName.trim(),
-            item: item.description,
-            quantity: item.quantity,
-            qty_unit: "unit",
-            rate_inr: item.unitPrice,
-            amount_inr: lineTotal,
-            received_inr: lineTotal,
-            balance_inr: 0,
-            pay_mode: "cash",
-            invoice_kind: "receipt",
-          });
-        }
+        await createSale.mutateAsync({
+          invoice_no: invoiceNumber,
+          sale_date: saleDate,
+          buyer: customerName.trim(),
+          item: description,
+          quantity: qty,
+          qty_unit: qtyUnit.toLowerCase().replace(/\s+/g, "_").slice(0, 24),
+          rate_inr: lineUnitPrice,
+          amount_inr: total,
+          received_inr: total,
+          balance_inr: 0,
+          pay_mode: "cash",
+          invoice_kind: "receipt",
+        });
         try {
           await generateInvoicePdf(invoiceDetails);
         } catch {
@@ -289,12 +345,19 @@ export default function BillingScreen() {
       }
 
       setCustomerName("");
-      setLines([newDraftLine({ description: "", quantity: "1", unitPrice: "" })]);
+      setPartyAddress("");
+      setPartyContact("");
+      setQuantity("1");
+      setUnitPrice("");
       setMessage(t("Invoice created and saved."));
       setMessageIsError(false);
     } catch (error) {
       console.error("Could not generate and save invoice.", error);
-      setMessage(getApiErrorMessage(error) ?? t("Could not create the invoice. Please try again."));
+      setMessage(
+        formatMitraUserMessage(error, t) ||
+          getApiErrorMessage(error) ||
+          t("Could not create the invoice. Please try again."),
+      );
       setMessageIsError(true);
     } finally {
       setIsCreating(false);
@@ -309,6 +372,7 @@ export default function BillingScreen() {
           invoiceNumber: invoice.invoiceNumber,
           invoiceDate: invoice.invoiceDate,
           sellerName: invoice.sellerName,
+          businessName: invoice.businessName,
           sellerPhone: invoice.sellerPhone,
           sellerEmail: invoice.sellerEmail,
           customerName: invoice.customerName,
@@ -338,6 +402,7 @@ export default function BillingScreen() {
           invoiceNumber: invoice.invoiceNumber,
           invoiceDate: invoice.invoiceDate,
           sellerName: invoice.sellerName,
+          businessName: invoice.businessName,
           sellerPhone: invoice.sellerPhone,
           sellerEmail: invoice.sellerEmail,
           customerName: invoice.customerName,
@@ -383,21 +448,21 @@ export default function BillingScreen() {
       >
         <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center" }}>
           <Pressable
-            accessibilityLabel={t("Back to My Farm")}
+            accessibilityLabel={t("Back to dashboard")}
             accessibilityRole="button"
             className="mb-4 self-start cursor-pointer"
-            onPress={() => router.replace("/(tabs)/(farm)/records")}
+            onPress={() => router.replace("/(tabs)/dashboard")}
             style={{ minHeight: 40, flexDirection: "row", alignItems: "center", paddingRight: 12 }}
           >
             <Ionicons color="#14532D" name="arrow-back" size={18} />
             <Text style={{ marginLeft: 7, color: "#14532D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-              {t("Back to My Farm")}
+              {t("Back to dashboard")}
             </Text>
           </Pressable>
 
           <ModuleHeader
-            title="Billing software"
-            subtitle="Add eggs, chicken, or other lines on one invoice, then share a watermarked PDF."
+            title="Bill Book"
+            subtitle="Create eggs, litter, culls, or gunny bag bills, then share a watermarked PDF."
             tone="navy"
           />
 
@@ -415,53 +480,6 @@ export default function BillingScreen() {
             />
           ) : (
             <>
-              {liveApi && units.length > 1 ? (
-                <View style={{ marginBottom: 14 }}>
-                  <Text
-                    style={{
-                      marginBottom: 8,
-                      color: colors.muted,
-                      fontFamily: "Poppins_500Medium",
-                      fontSize: 11,
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    {t("Farm unit for this bill")}
-                  </Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                    <View style={{ flexDirection: "row", gap: 8 }}>
-                      {units.map((unit) => {
-                        const active = unit.id === selectedUnitId;
-                        return (
-                          <Pressable
-                            key={unit.id}
-                            onPress={() => setSelectedUnitId(unit.id)}
-                            style={{
-                              borderRadius: 12,
-                              borderWidth: 1,
-                              borderColor: active ? "#1D4ED8" : colors.line,
-                              backgroundColor: active ? "#EFF6FF" : colors.card,
-                              paddingHorizontal: 14,
-                              paddingVertical: 10,
-                            }}
-                          >
-                            <Text
-                              style={{
-                                color: active ? "#1D4ED8" : colors.ink,
-                                fontFamily: "Poppins_600SemiBold",
-                                fontSize: 12,
-                              }}
-                            >
-                              {unit.name}
-                            </Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </ScrollView>
-                </View>
-              ) : null}
-
               {liveApi && profit ? (
                 <View
                   style={{
@@ -511,7 +529,7 @@ export default function BillingScreen() {
                     padding: 20,
                   }}
                 >
-                  <View style={{ marginBottom: 16, flexDirection: "row", alignItems: "center" }}>
+                  <View style={{ marginBottom: 14, flexDirection: "row", alignItems: "center" }}>
                     <View
                       style={{
                         width: 42,
@@ -529,18 +547,66 @@ export default function BillingScreen() {
                         {t("Create a bill")}
                       </Text>
                       <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                        {t("Add one or more items, then save a watermarked PDF invoice.")}
+                        {t("Pick a bill type, fill party details, then save the invoice.")}
                       </Text>
                     </View>
+                  </View>
+
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                    {BILL_BOOK_CATEGORIES.map((item) => {
+                      const active = item.id === billKind;
+                      return (
+                        <Pressable
+                          key={item.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => selectBillKind(item.id)}
+                          style={{
+                            minHeight: 36,
+                            borderRadius: 999,
+                            borderWidth: 1,
+                            borderColor: active ? "#1D4ED8" : colors.line,
+                            backgroundColor: active ? "#1D4ED8" : colors.cardSoft,
+                            paddingHorizontal: 14,
+                            justifyContent: "center",
+                          }}
+                        >
+                          <Text
+                            style={{
+                              color: active ? "#FFFFFF" : colors.ink,
+                              fontFamily: "Poppins_600SemiBold",
+                              fontSize: 12,
+                            }}
+                          >
+                            {t(item.label)}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
 
                   <View style={{ gap: 14 }}>
                     <View>
                       <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                        {t("Customer name")}
+                        {t("Date")}
                       </Text>
                       <TextInput
-                        accessibilityLabel={t("Customer name")}
+                        accessibilityLabel={t("Date")}
+                        keyboardType="number-pad"
+                        onChangeText={(value) => setBillDate(maskBillDate(value))}
+                        placeholder="dd/mm/yyyy"
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={billDate}
+                      />
+                    </View>
+
+                    <View>
+                      <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Customer / party name")}
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={t("Customer / party name")}
                         onChangeText={setCustomerName}
                         placeholder={t("Enter customer name")}
                         placeholderTextColor="#94A3B8"
@@ -549,113 +615,150 @@ export default function BillingScreen() {
                       />
                     </View>
 
-                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                      <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                        {t("Invoice items")}
+                    <View>
+                      <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Address")}
                       </Text>
-                      <Pressable
-                        accessibilityLabel={t("Add item")}
-                        onPress={addLine}
-                        style={{
-                          minHeight: 34,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          borderRadius: 10,
-                          backgroundColor: "#EFF6FF",
-                          paddingHorizontal: 10,
-                          gap: 4,
-                        }}
-                      >
-                        <Ionicons color="#1D4ED8" name="add" size={16} />
-                        <Text style={{ color: "#1D4ED8", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                          {t("Add item")}
-                        </Text>
-                      </Pressable>
+                      <TextInput
+                        accessibilityLabel={t("Address")}
+                        onChangeText={setPartyAddress}
+                        placeholder={t("Party address")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={partyAddress}
+                      />
                     </View>
 
-                    {lines.map((line, index) => (
-                      <View
-                        key={line.key}
-                        style={{
-                          borderWidth: 1,
-                          borderColor: colors.line,
-                          borderRadius: 16,
-                          backgroundColor: colors.cardSoft,
-                          padding: 12,
-                          gap: 10,
-                        }}
-                      >
-                        <View style={{ flexDirection: "row", alignItems: "center" }}>
-                          <Text style={{ flex: 1, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
-                            {t("Item")} {index + 1}
-                          </Text>
-                          {lines.length > 1 ? (
-                            <Pressable accessibilityLabel={t("Remove item")} onPress={() => removeLine(line.key)}>
-                              <Ionicons color="#B91C1C" name="trash-outline" size={18} />
+                    <View>
+                      <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Contact")}
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={t("Contact")}
+                        keyboardType="number-pad"
+                        maxLength={10}
+                        onChangeText={(value) => setPartyContact(value.replace(/\D/g, "").slice(0, 10))}
+                        placeholder={t("Party contact number")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={partyContact}
+                      />
+                    </View>
+
+                    <View>
+                      <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Rate")}
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={t("Rate")}
+                        keyboardType="decimal-pad"
+                        onChangeText={(value) => setUnitPrice(value.replace(/[^\d.]/g, ""))}
+                        placeholder={t("Enter rate")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={unitPrice}
+                      />
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                        {category.rateUnits.map((unit) => {
+                          const active = unit === rateUnit;
+                          return (
+                            <Pressable
+                              key={unit}
+                              onPress={() => setRateUnit(unit)}
+                              style={{
+                                minHeight: 32,
+                                borderRadius: 999,
+                                borderWidth: 1,
+                                borderColor: active ? "#1D4ED8" : colors.line,
+                                backgroundColor: active ? "#EFF6FF" : colors.card,
+                                paddingHorizontal: 12,
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: active ? "#1D4ED8" : colors.ink,
+                                  fontFamily: "Poppins_600SemiBold",
+                                  fontSize: 11,
+                                }}
+                              >
+                                {t(unit)}
+                              </Text>
                             </Pressable>
-                          ) : null}
-                        </View>
-                        <TextInput
-                          accessibilityLabel={`${t("Item")} ${index + 1}`}
-                          onChangeText={(value) => updateLine(line.key, { description: value })}
-                          placeholder={t("e.g. Eggs, chicken, feed")}
-                          placeholderTextColor="#94A3B8"
-                          style={fieldStyle}
-                          value={line.description}
-                        />
-                        <View style={{ flexDirection: width < 420 ? "column" : "row", gap: 10 }}>
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ marginBottom: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
-                              {t("Quantity")}
-                            </Text>
-                            <TextInput
-                              keyboardType="number-pad"
-                              onChangeText={(value) =>
-                                updateLine(line.key, { quantity: value.replace(/[^\d]/g, "") })
-                              }
-                              placeholder="1"
-                              placeholderTextColor="#94A3B8"
-                              style={fieldStyle}
-                              value={line.quantity}
-                            />
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Text style={{ marginBottom: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
-                              {t("Unit price (INR)")}
-                            </Text>
-                            <TextInput
-                              keyboardType="decimal-pad"
-                              onChangeText={(value) =>
-                                updateLine(line.key, { unitPrice: value.replace(/[^\d.]/g, "") })
-                              }
-                              placeholder={t("Enter unit price")}
-                              placeholderTextColor="#94A3B8"
-                              style={fieldStyle}
-                              value={line.unitPrice}
-                            />
-                          </View>
-                        </View>
+                          );
+                        })}
                       </View>
-                    ))}
+                    </View>
+
+                    <View>
+                      <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Quantity")}
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={t("Quantity")}
+                        keyboardType="number-pad"
+                        onChangeText={(value) => setQuantity(value.replace(/[^\d.]/g, ""))}
+                        placeholder="1"
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={quantity}
+                      />
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                        {category.qtyUnits.map((unit) => {
+                          const active = unit === qtyUnit;
+                          return (
+                            <Pressable
+                              key={unit}
+                              onPress={() => setQtyUnit(unit)}
+                              style={{
+                                minHeight: 32,
+                                borderRadius: 999,
+                                borderWidth: 1,
+                                borderColor: active ? "#15803D" : colors.line,
+                                backgroundColor: active ? "#F0FDF4" : colors.card,
+                                paddingHorizontal: 12,
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: active ? "#15803D" : colors.ink,
+                                  fontFamily: "Poppins_600SemiBold",
+                                  fontSize: 11,
+                                }}
+                              >
+                                {t(unit)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
                   </View>
 
                   <View
                     style={{
                       marginTop: 16,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "space-between",
                       borderRadius: 14,
                       backgroundColor: colors.cardSoft,
                       padding: 14,
                     }}
                   >
-                    <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                      {t("Invoice total")}
-                    </Text>
-                    <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 20 }}>
-                      {formatCurrency(invoiceTotal, language)}
-                    </Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                      <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                        {t("Total payable amount")}
+                      </Text>
+                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 20 }}>
+                        {formatCurrency(invoiceTotal, language)}
+                      </Text>
+                    </View>
+                    {showEggConversionHint ? (
+                      <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                        {t("1 tray = 100 eggs")}
+                        {" · "}
+                        {formatCurrency(effectiveUnitPrice, language)}/{t(qtyUnit)}
+                      </Text>
+                    ) : null}
                   </View>
 
                   {message ? (
@@ -740,7 +843,7 @@ export default function BillingScreen() {
                                 {invoice.invoiceNumber} · {invoice.customerName}
                               </Text>
                               <Text style={{ marginTop: 3, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-                                {formatInvoiceDate(invoice.createdAt, language)} ·{" "}
+                                {formatInvoiceDate(invoice.createdAt)} ·{" "}
                                 {formatCurrency(invoice.total, language)}
                                 {invoice.items.length > 1 ? ` · ${invoice.items.length} ${t("items")}` : ""}
                               </Text>

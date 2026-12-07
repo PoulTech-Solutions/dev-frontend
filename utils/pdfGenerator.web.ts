@@ -6,7 +6,7 @@ import { loadInvoiceLogo } from "./invoiceLogo";
 export type { InvoiceData, InvoiceItem } from "./invoiceTypes";
 
 /** Upright brand watermark (logo + name) — no diagonal cross text. */
-function drawWatermark(pdf: jsPDF, logoDataUri: string) {
+function drawWatermark(pdf: jsPDF, logoDataUri: string, businessName: string) {
   const pageWidth = pdf.internal.pageSize.getWidth();
   const pageHeight = pdf.internal.pageSize.getHeight();
   const logoSize = 28;
@@ -22,11 +22,11 @@ function drawWatermark(pdf: jsPDF, logoDataUri: string) {
   pdf.setTextColor(11, 42, 91);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(16);
-  pdf.text("Poultech Solutions", centerX, centerY + logoSize / 2 + 2, { align: "center" });
+  pdf.text(businessName, centerX, centerY + logoSize / 2 + 2, { align: "center" });
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(9);
   pdf.setTextColor(100, 116, 139);
-  pdf.text("Farm & Marketplace", centerX, centerY + logoSize / 2 + 8, { align: "center" });
+  pdf.text("Farm invoice", centerX, centerY + logoSize / 2 + 8, { align: "center" });
   pdf.restoreGraphicsState();
 }
 
@@ -42,8 +42,11 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
     (sum, item) => sum + item.quantity * item.unitPrice,
     0,
   );
+  const businessName = (data.businessName?.trim() || data.sellerName).trim();
+  const ownerName = data.sellerName.trim();
+  const showOwnerUnderBrand = ownerName.length > 0 && ownerName.toLowerCase() !== businessName.toLowerCase();
 
-  drawWatermark(pdf, logoDataUri);
+  drawWatermark(pdf, logoDataUri, businessName);
 
   pdf.setFillColor(20, 83, 45);
   pdf.rect(0, 0, pageWidth, 7, "F");
@@ -51,20 +54,27 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
   pdf.setTextColor(11, 42, 91);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(16);
-  pdf.text("Poultech Solutions", left + 21, 20);
+  pdf.text(businessName, left + 21, 20);
   pdf.setTextColor(100, 116, 139);
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(8);
-  pdf.text("Farm & Marketplace", left + 21, 25);
+  pdf.text("Farm invoice", left + 21, 25);
   pdf.setTextColor(23, 32, 51);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(10);
-  pdf.text(data.sellerName, left, 36);
+  let contactY = 36;
+  if (showOwnerUnderBrand) {
+    pdf.text(ownerName, left, contactY);
+    contactY += 5;
+  }
   pdf.setTextColor(100, 116, 139);
   pdf.setFont("helvetica", "normal");
   pdf.setFontSize(8);
-  if (data.sellerPhone) pdf.text(data.sellerPhone, left, 41);
-  if (data.sellerEmail) pdf.text(data.sellerEmail, left, 45);
+  if (data.sellerPhone) {
+    pdf.text(data.sellerPhone, left, contactY);
+    contactY += 4;
+  }
+  if (data.sellerEmail) pdf.text(data.sellerEmail, left, contactY);
 
   pdf.setTextColor(20, 83, 45);
   pdf.setFont("helvetica", "bold");
@@ -86,7 +96,16 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
   pdf.text("BILL TO", pageWidth / 2, 65);
   pdf.setTextColor(23, 32, 51);
   pdf.setFontSize(11);
-  pdf.text(data.sellerName, left, 72);
+  pdf.text(businessName, left, 72);
+  if (showOwnerUnderBrand) {
+    pdf.setTextColor(100, 116, 139);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(8);
+    pdf.text(ownerName, left, 77);
+  }
+  pdf.setTextColor(23, 32, 51);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(11);
   pdf.text(data.customerName, pageWidth / 2, 72);
 
   const tableTop = 88;

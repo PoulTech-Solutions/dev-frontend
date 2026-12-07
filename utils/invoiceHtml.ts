@@ -31,6 +31,9 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
     (sum, item) => sum + item.quantity * item.unitPrice,
     0,
   );
+  const businessName = (data.businessName?.trim() || data.sellerName).trim();
+  const ownerName = data.sellerName.trim();
+  const showOwnerUnderBrand = ownerName.length > 0 && ownerName.toLowerCase() !== businessName.toLowerCase();
   const sellerContact = [data.sellerPhone, data.sellerEmail]
     .filter((value): value is string => Boolean(value))
     .map(escapeHtml)
@@ -99,21 +102,21 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
       <body>
         <div class="watermark" aria-hidden="true">
           <img src="${logoDataUri}" alt="" />
-          <div class="wm-name">Poultech Solutions</div>
-          <div class="wm-tag">Farm &amp; Marketplace</div>
+          <div class="wm-name">${escapeHtml(businessName)}</div>
+          <div class="wm-tag">Farm invoice</div>
         </div>
         <main class="invoice">
           <header class="top">
             <div>
               <div class="brand-row">
-                <img class="brand-logo" src="${logoDataUri}" alt="Poultech Solutions logo" />
+                <img class="brand-logo" src="${logoDataUri}" alt="${escapeHtml(businessName)} logo" />
                 <div>
-                  <div class="brand">Poultech Solutions</div>
-                  <div class="muted">Farm &amp; Marketplace</div>
+                  <div class="brand">${escapeHtml(businessName)}</div>
+                  <div class="muted">Farm invoice</div>
                 </div>
               </div>
-              <div class="muted" style="margin-top:8px;font-weight:700;color:#334155">${escapeHtml(data.sellerName)}</div>
-              ${sellerContact ? `<div class="muted">${sellerContact}</div>` : ""}
+              ${showOwnerUnderBrand ? `<div class="muted" style="margin-top:8px;font-weight:700;color:#334155">${escapeHtml(ownerName)}</div>` : ""}
+              ${sellerContact ? `<div class="muted"${showOwnerUnderBrand ? "" : ' style="margin-top:8px"'}>${sellerContact}</div>` : ""}
             </div>
             <div style="text-align:right">
               <div class="invoice-label">INVOICE</div>
@@ -122,7 +125,7 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
             </div>
           </header>
           <section class="meta">
-            <div><h2>Bill From</h2><strong>${escapeHtml(data.sellerName)}</strong>${sellerContact ? `<span class="muted">${sellerContact}</span>` : ""}</div>
+            <div><h2>Bill From</h2><strong>${escapeHtml(businessName)}</strong>${showOwnerUnderBrand ? `<span class="muted">${escapeHtml(ownerName)}</span>` : ""}${sellerContact ? `<span class="muted">${sellerContact}</span>` : ""}</div>
             <div><h2>Bill To</h2><strong>${escapeHtml(data.customerName)}</strong></div>
           </section>
           <table>
