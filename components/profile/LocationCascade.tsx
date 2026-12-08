@@ -1,5 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  ActivityIndicator,
+  Dimensions,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type LayoutRectangle,
+} from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { isMockAuthEnabled } from "../../hooks/useAuth";
 import {
@@ -11,6 +23,11 @@ import {
   type GeoPincodeItem,
 } from "../../services/geoService";
 import { useLanguage } from "../../utils/i18n";
+
+type MenuPlacement = LayoutRectangle & {
+  openAbove: boolean;
+  maxHeight: number;
+};
 
 const DEMO_STATES = ["Maharashtra", "Delhi", "Tamil Nadu"];
 const DEMO_DISTRICTS: Record<string, string[]> = {
@@ -38,10 +55,76 @@ const DEMO_PINS: GeoPincodeItem[] = [
 
 function filterOptions(options: string[], query: string): string[] {
   const needle = query.trim().toLowerCase();
-  if (!needle) return options.slice(0, 80);
-  return options.filter((name) => name.toLowerCase().includes(needle)).slice(0, 80);
+  if (!needle) return options.slice(0, 120);
+  return options.filter((name) => name.toLowerCase().includes(needle)).slice(0, 120);
 }
 
+/** Anchor the overlay to the trigger — prefer below; only flip when space is tight. */
+function placeMenu(box: LayoutRectangle, preferredMax = 280): MenuPlacement {
+  const viewport = Dimensions.get("window");
+  const gap = 4;
+  const edge = 8;
+  const spaceBelow = Math.max(0, viewport.height - (box.y + box.height) - edge);
+  const spaceAbove = Math.max(0, box.y - edge);
+  // Prefer below like SimpleDropdown. Flip only when below cannot fit a usable list.
+  const openAbove = spaceBelow < 160 && spaceAbove > spaceBelow;
+  const available = openAbove ? spaceAbove : spaceBelow;
+  const maxHeight = Math.max(120, Math.min(preferredMax, available || preferredMax));
+  const left = Math.min(Math.max(edge, box.x), Math.max(edge, viewport.width - Math.max(box.width, 220) - edge));
+  return { ...box, x: left, openAbove, maxHeight };
+}
+
+function menuPanelStyle(box: MenuPlacement, minWidth: number) {
+  const top = box.openAbove ? Math.max(8, box.y - box.maxHeight - 4) : box.y + box.height + 4;
+  return {
+    position: "absolute" as const,
+    top,
+    left: box.x,
+    width: Math.max(box.width, minWidth),
+    maxHeight: box.maxHeight,
+    borderWidth: 1,
+    borderRadius: 12,
+    overflow: "hidden" as const,
+    elevation: 12,
+    shadowColor: "#0F172A",
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+  };
+}
+
+function measureTrigger(
+  ref: RefObject<View | null>,
+  onMeasured: (box: LayoutRectangle) => void,
+) {
+  const node = ref.current;
+  if (!node) return;
+
+  const apply = (x: number, y: number, width: number, height: number) => {
+    if (width <= 0 || height <= 0) return;
+    onMeasured({ x, y, width, height });
+  };
+
+  // Web: getBoundingClientRect is viewport-accurate for Modal overlays.
+  if (Platform.OS === "web") {
+    requestAnimationFrame(() => {
+      const el = node as unknown as { getBoundingClientRect?: () => DOMRect };
+      const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+      if (rect && rect.width > 0) {
+        apply(rect.left, rect.top, rect.width, rect.height);
+        return;
+      }
+      node.measureInWindow(apply);
+    });
+    return;
+  }
+
+  requestAnimationFrame(() => {
+    node.measureInWindow(apply);
+  });
+}
+
+/** Searchable overlay select — never expands inline (avoids modal/scroll clipping). */
 function SearchSelect({
   label,
   value,
@@ -61,112 +144,175 @@ function SearchSelect({
   disabled?: boolean;
   emptyHint?: string;
   onPick: (name: string) => void;
-  /** Increment to open the list once options are ready. */
   requestOpen?: number;
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
+  const triggerRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(value);
-  const skipBlur = useRef(false);
+  const [menuBox, setMenuBox] = useState<MenuPlacement | null>(null);
+  const [query, setQuery] = useState("");
   const seenOpen = useRef(0);
 
-  useEffect(() => {
-    setQuery(value);
-  }, [value]);
+  const openMenu = () => {
+    if (disabled) return;
+    measureTrigger(triggerRef, (box) => {
+      setMenuBox(placeMenu(box));
+      setQuery("");
+      setOpen(true);
+    });
+  };
+
+  const closeMenu = () => {
+    setOpen(false);
+    setMenuBox(null);
+    setQuery("");
+  };
 
   useEffect(() => {
-    if (!requestOpen || requestOpen === seenOpen.current || disabled || loading || options.length === 0) return;
+    if (!requestOpen || requestOpen === seenOpen.current || disabled) return;
+    if (loading) return;
+    if (options.length === 0) return;
     seenOpen.current = requestOpen;
-    setQuery("");
-    setOpen(true);
+    openMenu();
   }, [requestOpen, disabled, loading, options.length]);
 
   const filtered = useMemo(() => filterOptions(options, query), [options, query]);
+  const listMax = menuBox ? Math.max(80, menuBox.maxHeight - 48) : 220;
 
   return (
-    <View style={{ flex: 1, minWidth: "48%", zIndex: open ? 20 : 1 }}>
+    <View style={{ flex: 1, minWidth: "48%" }}>
       <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>
         {label}
       </Text>
-      <TextInput
-        editable={!disabled}
-        onBlur={() => {
-          setTimeout(() => {
-            if (skipBlur.current) {
-              skipBlur.current = false;
-              return;
-            }
-            setOpen(false);
-          }, 300);
-        }}
-        onChangeText={(text) => {
-          setQuery(text);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        placeholder={placeholder}
-        placeholderTextColor={colors.muted}
-        style={{
-          marginTop: 6,
-          borderWidth: 1,
-          borderColor: colors.line,
-          borderRadius: 10,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          backgroundColor: disabled ? colors.cardSoft : colors.card,
-          color: colors.ink,
-          fontFamily: "Poppins_500Medium",
-          fontSize: 14,
-          opacity: disabled ? 0.65 : 1,
-        }}
-        value={query}
-      />
-      {open && !disabled ? (
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          nestedScrollEnabled
+      <View ref={triggerRef} collapsable={false} style={{ marginTop: 6 }}>
+        <Pressable
+          accessibilityLabel={label}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open, disabled: Boolean(disabled) }}
+          disabled={disabled}
+          onPress={() => {
+            if (open) closeMenu();
+            else openMenu();
+          }}
           style={{
-            marginTop: 6,
+            minHeight: 44,
             borderWidth: 1,
-            borderColor: colors.line,
+            borderColor: open ? "#86EFAC" : colors.line,
             borderRadius: 10,
-            backgroundColor: colors.card,
-            maxHeight: 180,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            backgroundColor: disabled ? colors.cardSoft : colors.card,
+            flexDirection: "row",
+            alignItems: "center",
+            opacity: disabled ? 0.65 : 1,
           }}
         >
-          {loading && filtered.length === 0 ? (
-            <View style={{ padding: 12, alignItems: "center" }}>
-              <ActivityIndicator color={colors.ink} />
-            </View>
-          ) : filtered.length > 0 ? (
-            filtered.map((name) => (
-              <Pressable
-                key={name}
-                accessibilityRole="button"
-                onPressIn={() => {
-                  skipBlur.current = true;
-                  setQuery(name);
-                  setOpen(false);
-                  onPick(name);
-                }}
-                style={{ paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}
-              >
-                <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{name}</Text>
-              </Pressable>
-            ))
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: value ? colors.ink : colors.muted,
+              fontFamily: "Poppins_500Medium",
+              fontSize: 14,
+            }}
+          >
+            {value || placeholder}
+          </Text>
+          {loading ? (
+            <ActivityIndicator color={colors.ink} size="small" />
           ) : (
-            <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-              {emptyHint || t("No options found")}
-            </Text>
+            <Ionicons color={colors.muted} name={open ? "chevron-up" : "chevron-down"} size={16} />
           )}
-        </ScrollView>
-      ) : null}
+        </Pressable>
+      </View>
+
+      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+        <View style={{ flex: 1 }}>
+          <Pressable
+            accessibilityLabel={t("Close")}
+            accessibilityRole="button"
+            onPress={closeMenu}
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          />
+          {menuBox ? (
+            <View
+              style={[
+                menuPanelStyle(menuBox, 220),
+                { borderColor: colors.line, backgroundColor: colors.card },
+              ]}
+            >
+              <TextInput
+                autoFocus
+                onChangeText={setQuery}
+                placeholder={placeholder}
+                placeholderTextColor={colors.muted}
+                style={{
+                  borderBottomWidth: 1,
+                  borderBottomColor: colors.line,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  color: colors.ink,
+                  fontFamily: "Poppins_500Medium",
+                  fontSize: 13,
+                }}
+                value={query}
+              />
+              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: listMax }}>
+                {loading && filtered.length === 0 ? (
+                  <View style={{ padding: 14, alignItems: "center" }}>
+                    <ActivityIndicator color={colors.ink} />
+                    <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                      {t("Loading locations…")}
+                    </Text>
+                  </View>
+                ) : filtered.length > 0 ? (
+                  filtered.map((name) => {
+                    const active = name === value;
+                    return (
+                      <Pressable
+                        key={name}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          onPick(name);
+                          closeMenu();
+                        }}
+                        style={{
+                          minHeight: 42,
+                          paddingHorizontal: 12,
+                          justifyContent: "center",
+                          backgroundColor: active ? "#EFF6FF" : colors.card,
+                          borderBottomWidth: 1,
+                          borderBottomColor: colors.line,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: active ? "#1D4ED8" : colors.ink,
+                            fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
+                            fontSize: 13,
+                          }}
+                        >
+                          {name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })
+                ) : (
+                  <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                    {emptyHint || t("No options found")}
+                  </Text>
+                )}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
 
-/** One pincode field: type digits/city → suggestions; also filters cascade pins. */
+/** Pincode field with cascade list + remote search, overlay only. */
 function PincodeSearchSelect({
   value,
   cascadePins,
@@ -184,26 +330,40 @@ function PincodeSearchSelect({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
+  const triggerRef = useRef<View>(null);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(value);
+  const [menuBox, setMenuBox] = useState<MenuPlacement | null>(null);
+  const [query, setQuery] = useState("");
   const [remoteHits, setRemoteHits] = useState<GeoPincodeItem[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(false);
-  const skipBlur = useRef(false);
   const seenOpen = useRef(0);
 
-  useEffect(() => {
-    setQuery(value);
-  }, [value]);
+  const openMenu = (seedQuery = "") => {
+    if (disabled) return;
+    measureTrigger(triggerRef, (box) => {
+      setMenuBox(placeMenu(box, 300));
+      setQuery(seedQuery);
+      setOpen(true);
+    });
+  };
+
+  const closeMenu = () => {
+    setOpen(false);
+    setMenuBox(null);
+    setQuery("");
+    setRemoteHits([]);
+  };
 
   useEffect(() => {
-    if (!requestOpen || requestOpen === seenOpen.current || disabled || loadingCascade || cascadePins.length === 0) return;
+    if (!requestOpen || requestOpen === seenOpen.current || disabled) return;
+    if (loadingCascade) return;
+    if (cascadePins.length === 0) return;
     seenOpen.current = requestOpen;
-    setQuery("");
-    setOpen(true);
+    openMenu("");
   }, [requestOpen, disabled, loadingCascade, cascadePins.length]);
 
   useEffect(() => {
-    if (disabled) return;
+    if (!open || disabled) return;
     const q = query.trim();
     const digits = q.replace(/\D/g, "");
     const useDigits = digits.length >= 3;
@@ -212,7 +372,6 @@ function PincodeSearchSelect({
       setRemoteHits([]);
       return;
     }
-    // Exact selected pincode — no need to re-query.
     if (/^[1-9][0-9]{5}$/.test(q) && q === value) {
       setRemoteHits([]);
       return;
@@ -244,7 +403,7 @@ function PincodeSearchSelect({
       })();
     }, 280);
     return () => clearTimeout(timer);
-  }, [query, disabled, value]);
+  }, [query, disabled, value, open]);
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -262,86 +421,136 @@ function PincodeSearchSelect({
   }, [cascadePins, remoteHits, query]);
 
   const loading = loadingCascade || loadingRemote;
+  const listMax = menuBox ? Math.max(80, menuBox.maxHeight - 48) : 220;
 
   return (
-    <View style={{ flex: 1, minWidth: "48%", zIndex: open ? 20 : 1 }}>
+    <View style={{ flex: 1, minWidth: "48%" }}>
       <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>
         {t("Pincode")}
       </Text>
-      <TextInput
-        editable={!disabled}
-        keyboardType="default"
-        onBlur={() => {
-          setTimeout(() => {
-            if (skipBlur.current) {
-              skipBlur.current = false;
-              return;
-            }
-            setOpen(false);
-          }, 300);
-        }}
-        onChangeText={(text) => {
-          setQuery(text);
-          setOpen(true);
-        }}
-        onFocus={() => setOpen(true)}
-        placeholder={t("Type pincode or city")}
-        placeholderTextColor={colors.muted}
-        style={{
-          marginTop: 6,
-          borderWidth: 1,
-          borderColor: colors.line,
-          borderRadius: 10,
-          paddingHorizontal: 12,
-          paddingVertical: 10,
-          backgroundColor: disabled ? colors.cardSoft : colors.card,
-          color: colors.ink,
-          fontFamily: "Poppins_500Medium",
-          fontSize: 14,
-          opacity: disabled ? 0.65 : 1,
-        }}
-        value={query}
-      />
-      {open && !disabled ? (
-        <ScrollView
-          keyboardShouldPersistTaps="handled"
-          nestedScrollEnabled
+      <View ref={triggerRef} collapsable={false} style={{ marginTop: 6 }}>
+        <Pressable
+          accessibilityLabel={t("Pincode")}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open, disabled: Boolean(disabled) }}
+          disabled={disabled}
+          onPress={() => {
+            if (open) closeMenu();
+            else openMenu("");
+          }}
           style={{
-            marginTop: 6,
+            minHeight: 44,
             borderWidth: 1,
-            borderColor: colors.line,
+            borderColor: open ? "#86EFAC" : colors.line,
             borderRadius: 10,
-            backgroundColor: colors.card,
-            maxHeight: 180,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            backgroundColor: disabled ? colors.cardSoft : colors.card,
+            flexDirection: "row",
+            alignItems: "center",
+            opacity: disabled ? 0.65 : 1,
           }}
         >
-          {loading && suggestions.length === 0 ? (
-            <View style={{ padding: 12, alignItems: "center" }}>
-              <ActivityIndicator color={colors.ink} />
-            </View>
-          ) : suggestions.length > 0 ? (
-            suggestions.map((item) => (
-              <Pressable
-                key={`${item.pincode}-${item.label}`}
-                accessibilityRole="button"
-                onPressIn={() => {
-                  skipBlur.current = true;
-                  setQuery(item.pincode);
-                  setOpen(false);
-                  onPick(item);
-                }}
-                style={{ paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}
-              >
-                <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{item.label}</Text>
-              </Pressable>
-            ))
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: value ? colors.ink : colors.muted,
+              fontFamily: "Poppins_500Medium",
+              fontSize: 14,
+            }}
+          >
+            {value || t("Type pincode or city")}
+          </Text>
+          {loadingCascade ? (
+            <ActivityIndicator color={colors.ink} size="small" />
           ) : (
-            <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-              {t("Type a pincode or city name")}
-            </Text>
+            <Ionicons color={colors.muted} name={open ? "chevron-up" : "chevron-down"} size={16} />
           )}
-        </ScrollView>
-      ) : null}
+        </Pressable>
+      </View>
+
+      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+        <View style={{ flex: 1 }}>
+          <Pressable
+            accessibilityLabel={t("Close")}
+            accessibilityRole="button"
+            onPress={closeMenu}
+            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          />
+          {menuBox ? (
+            <View
+              style={[
+                menuPanelStyle(menuBox, 260),
+                { borderColor: colors.line, backgroundColor: colors.card },
+              ]}
+            >
+              <TextInput
+                autoFocus
+                onChangeText={setQuery}
+                placeholder={t("Type pincode or city name")}
+                placeholderTextColor={colors.muted}
+                style={{
+                  borderBottomWidth: 1,
+                  borderBottomColor: colors.line,
+                  paddingHorizontal: 12,
+                  paddingVertical: 10,
+                  color: colors.ink,
+                  fontFamily: "Poppins_500Medium",
+                  fontSize: 13,
+                }}
+                value={query}
+              />
+              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: listMax }}>
+                {loading && suggestions.length === 0 ? (
+                  <View style={{ padding: 14, alignItems: "center" }}>
+                    <ActivityIndicator color={colors.ink} />
+                    <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                      {t("Loading locations…")}
+                    </Text>
+                  </View>
+                ) : suggestions.length > 0 ? (
+                  suggestions.map((item) => {
+                    const active = item.pincode === value;
+                    return (
+                      <Pressable
+                        key={`${item.pincode}-${item.label}`}
+                        accessibilityRole="button"
+                        onPress={() => {
+                          onPick(item);
+                          closeMenu();
+                        }}
+                        style={{
+                          minHeight: 44,
+                          paddingHorizontal: 12,
+                          justifyContent: "center",
+                          backgroundColor: active ? "#EFF6FF" : colors.card,
+                          borderBottomWidth: 1,
+                          borderBottomColor: colors.line,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            color: active ? "#1D4ED8" : colors.ink,
+                            fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
+                            fontSize: 13,
+                          }}
+                        >
+                          {item.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })
+                ) : (
+                  <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                    {t("Type a pincode or city name")}
+                  </Text>
+                )}
+              </ScrollView>
+            </View>
+          ) : null}
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -384,28 +593,34 @@ export function LocationCascade({
 
   useEffect(() => {
     if (!editable) return;
+    let cancelled = false;
     setLoadingStates(true);
     setLoadNote("");
     void (async () => {
       try {
         if (isMockAuthEnabled) {
-          setStates(DEMO_STATES);
+          if (!cancelled) setStates(DEMO_STATES);
           return;
         }
         const res = await listGeoStates();
         const names = res.items.map((item) => item.name).filter(Boolean);
+        if (cancelled) return;
         if (names.length) setStates(names);
         else {
           setStates(DEMO_STATES);
           setLoadNote(t("Location list empty — showing sample states."));
         }
       } catch {
+        if (cancelled) return;
         setStates(DEMO_STATES);
         setLoadNote(t("Could not load states from server — showing sample list."));
       } finally {
-        setLoadingStates(false);
+        if (!cancelled) setLoadingStates(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [editable, t]);
 
   useEffect(() => {
@@ -413,22 +628,26 @@ export function LocationCascade({
       setDistricts([]);
       return;
     }
+    let cancelled = false;
     setLoadingDistricts(true);
     void (async () => {
       try {
         if (isMockAuthEnabled) {
-          setDistricts(DEMO_DISTRICTS[state] ?? []);
+          if (!cancelled) setDistricts(DEMO_DISTRICTS[state] ?? []);
           return;
         }
         const res = await listGeoDistricts(state);
         const names = res.items.map((item) => item.name).filter(Boolean);
-        setDistricts(names.length ? names : DEMO_DISTRICTS[state] ?? []);
+        if (!cancelled) setDistricts(names.length ? names : DEMO_DISTRICTS[state] ?? []);
       } catch {
-        setDistricts(DEMO_DISTRICTS[state] ?? []);
+        if (!cancelled) setDistricts(DEMO_DISTRICTS[state] ?? []);
       } finally {
-        setLoadingDistricts(false);
+        if (!cancelled) setLoadingDistricts(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [editable, state]);
 
   useEffect(() => {
@@ -436,22 +655,26 @@ export function LocationCascade({
       setTehsils([]);
       return;
     }
+    let cancelled = false;
     setLoadingTehsils(true);
     void (async () => {
       try {
         if (isMockAuthEnabled) {
-          setTehsils(DEMO_TEHSILS[state]?.[district] ?? []);
+          if (!cancelled) setTehsils(DEMO_TEHSILS[state]?.[district] ?? []);
           return;
         }
         const tehsilRes = await listGeoTehsils(state, district);
         const names = tehsilRes.items.map((item) => item.name).filter(Boolean);
-        setTehsils(names.length ? names : DEMO_TEHSILS[state]?.[district] ?? []);
+        if (!cancelled) setTehsils(names.length ? names : DEMO_TEHSILS[state]?.[district] ?? []);
       } catch {
-        setTehsils(DEMO_TEHSILS[state]?.[district] ?? []);
+        if (!cancelled) setTehsils(DEMO_TEHSILS[state]?.[district] ?? []);
       } finally {
-        setLoadingTehsils(false);
+        if (!cancelled) setLoadingTehsils(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [editable, state, district]);
 
   useEffect(() => {
@@ -459,21 +682,25 @@ export function LocationCascade({
       setPins([]);
       return;
     }
+    let cancelled = false;
     setLoadingPins(true);
     void (async () => {
       try {
         if (isMockAuthEnabled) {
-          setPins(
-            DEMO_PINS.filter(
-              (row) =>
-                row.state === state &&
-                row.district === district &&
-                (!tehsil || row.tehsil === tehsil),
-            ),
-          );
+          if (!cancelled) {
+            setPins(
+              DEMO_PINS.filter(
+                (row) =>
+                  row.state === state &&
+                  row.district === district &&
+                  (!tehsil || row.tehsil === tehsil),
+              ),
+            );
+          }
           return;
         }
         const pinRes = await listGeoPincodes(state, district, 80, tehsil || undefined);
+        if (cancelled) return;
         setPins(
           pinRes.items.length
             ? pinRes.items
@@ -485,18 +712,23 @@ export function LocationCascade({
               ),
         );
       } catch {
-        setPins(
-          DEMO_PINS.filter(
-            (row) =>
-              row.state === state &&
-              row.district === district &&
-              (!tehsil || row.tehsil === tehsil),
-          ),
-        );
+        if (!cancelled) {
+          setPins(
+            DEMO_PINS.filter(
+              (row) =>
+                row.state === state &&
+                row.district === district &&
+                (!tehsil || row.tehsil === tehsil),
+            ),
+          );
+        }
       } finally {
-        setLoadingPins(false);
+        if (!cancelled) setLoadingPins(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [editable, state, district, tehsil]);
 
   const pickState = (name: string) => {
@@ -531,7 +763,7 @@ export function LocationCascade({
         />
         <SearchSelect
           disabled={!editable || !state}
-          emptyHint={t("Select a state first")}
+          emptyHint={state ? t("No districts for this state") : t("Select a state first")}
           label={t("District")}
           loading={loadingDistricts}
           onPick={pickDistrict}
@@ -542,7 +774,7 @@ export function LocationCascade({
         />
         <SearchSelect
           disabled={!editable || !district}
-          emptyHint={t("Select a district first")}
+          emptyHint={district ? t("No tehsils for this district") : t("Select a district first")}
           label={t("Tehsil / city")}
           loading={loadingTehsils}
           onPick={(name) => {
