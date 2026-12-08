@@ -95,7 +95,11 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
           .totals { width: 280px; margin: 22px 0 0 auto; }
           .totals div { display: flex; justify-content: space-between; padding: 8px 0; }
           .grand { margin-top: 7px; padding-top: 14px !important; border-top: 2px solid #14532d; color: #14532d; font-size: 18px; font-weight: 700; }
-          .thanks { margin-top: 58px; padding-top: 15px; border-top: 1px solid #e2e8f0; color: #64748b; text-align: center; }
+          .thanks { margin-top: 28px; padding-top: 15px; border-top: 1px solid #e2e8f0; color: #64748b; text-align: center; }
+          .foot { margin-top: 28px; display: flex; gap: 10px; }
+          .foot section { flex: 1; min-height: 110px; border: 1.5px solid #14532d; border-radius: 10px; padding: 10px; }
+          .foot h3 { margin: 0 0 6px; color: #14532d; font-size: 11px; letter-spacing: .4px; text-transform: uppercase; }
+          .sign { margin-top: 28px; border-top: 1px solid #94a3b8; padding-top: 6px; font-weight: 700; }
           @media print { body { padding: 20px; } }
         </style>
       </head>
@@ -125,16 +129,47 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
             </div>
           </header>
           <section class="meta">
-            <div><h2>Bill From</h2><strong>${escapeHtml(businessName)}</strong>${showOwnerUnderBrand ? `<span class="muted">${escapeHtml(ownerName)}</span>` : ""}${sellerContact ? `<span class="muted">${sellerContact}</span>` : ""}</div>
-            <div><h2>Bill To</h2><strong>${escapeHtml(data.customerName)}</strong></div>
+            <div><h2>Bill From</h2><strong>${escapeHtml(businessName)}</strong>${data.sellerShed ? `<span class="muted">${escapeHtml(data.sellerShed)}</span>` : ""}${showOwnerUnderBrand ? `<span class="muted">${escapeHtml(ownerName)}</span>` : ""}${data.sellerAddress ? `<span class="muted">${escapeHtml(data.sellerAddress)}</span>` : ""}${sellerContact ? `<span class="muted">${sellerContact}</span>` : ""}</div>
+            <div><h2>Bill To</h2><strong>${escapeHtml(data.customerName)}</strong>${data.partyAddress ? `<span class="muted">${escapeHtml(data.partyAddress)}</span>` : ""}${data.partyContact ? `<span class="muted">${escapeHtml(data.partyContact)}</span>` : ""}</div>
           </section>
           <table>
             <thead><tr><th class="number">#</th><th>Description</th><th class="number">Qty</th><th class="amount">Unit price</th><th class="amount">Amount</th></tr></thead>
             <tbody>${rows}</tbody>
           </table>
           <section class="totals">
-            <div><span>Subtotal</span><strong>${money(total)}</strong></div>
-            <div class="grand"><span>Total due</span><span>${money(total)}</span></div>
+            <div><span>Subtotal</span><strong>${money(data.gst?.taxable ?? total)}</strong></div>
+            ${
+              data.gst
+                ? `<div><span>CGST</span><strong>${money(data.gst.cgst)}</strong></div>
+            <div><span>SGST</span><strong>${money(data.gst.sgst)}</strong></div>
+            <div><span>IGST</span><strong>${money(data.gst.igst)}</strong></div>
+            <div><span>GST ${data.gst.ratePct}%</span><strong>${money(data.gst.totalTax)}</strong></div>`
+                : ""
+            }
+            <div class="grand"><span>Total due</span><span>${money(data.gst?.grand ?? total)}</span></div>
+          </section>
+          <section class="foot">
+            <section>
+              <h3>Farm</h3>
+              <strong>${escapeHtml(businessName)}</strong>
+              ${data.sellerShed ? `<div class="muted">${escapeHtml(data.sellerShed)}</div>` : ""}
+              ${showOwnerUnderBrand ? `<div class="muted">${escapeHtml(ownerName)}</div>` : ""}
+              ${data.sellerAddress ? `<div class="muted">${escapeHtml(data.sellerAddress)}</div>` : ""}
+              ${sellerContact ? `<div class="muted">${sellerContact}</div>` : ""}
+            </section>
+            <section>
+              <h3>Account details</h3>
+              <strong>${escapeHtml(businessName)}</strong>
+              ${data.sellerShed ? `<div class="muted">${escapeHtml(data.sellerShed)}</div>` : ""}
+              ${data.sellerAddress ? `<div class="muted">${escapeHtml(data.sellerAddress)}</div>` : ""}
+              ${data.sellerPhone ? `<div class="muted">${escapeHtml(data.sellerPhone)}</div>` : ""}
+              ${data.gst ? `<div class="muted">GSTIN ${escapeHtml(data.gst.sellerGstin)}</div>` : ""}
+            </section>
+            <section>
+              <h3>Stamp and sign</h3>
+              <div class="sign">${escapeHtml(ownerName || businessName)}</div>
+              <div class="muted">Authorised signatory</div>
+            </section>
           </section>
           <footer class="thanks">
             Thank you for your business.<br />

@@ -1,4 +1,5 @@
 import { formatNumber } from "./farmRecordCalc";
+import { isoToSlashDate } from "./dateInput";
 import {
   LAYER_PHASES,
   resolvePhase,
@@ -37,7 +38,8 @@ export type SheetColKey =
   | "med"
   | "trays"
   | "eggs"
-  | "pct";
+  | "pct"
+  | "hhe";
 
 export interface SheetColumn {
   key: SheetColKey | `type:${string}`;
@@ -55,23 +57,26 @@ export const GROWING_COLUMNS: SheetColumn[] = [
   { key: "mort", label: "Mortality", width: 72, align: "right" },
   { key: "feed", label: "Feed(kg)", width: 70, align: "right" },
   { key: "fpb", label: "Feed/bird(gm)", width: 96, align: "right" },
-  { key: "remark", label: "Remark", width: 140, align: "left" },
   { key: "ops", label: "Operations/Vaccination", width: 170, align: "left" },
   { key: "med", label: "Medication", width: 120, align: "left" },
+  { key: "remark", label: "Remark", width: 140, align: "left" },
 ];
 
-/** Laying sheet column order matches the PDF exactly. */
+/** Laying sheet from week 18: farmer types good eggs and breakage; trays and HD% are calculated. */
 export const LAYING_COLUMNS: SheetColumn[] = [
   { key: "date", label: "Date", width: 92, align: "left" },
-  { key: "day", label: "Days", width: 52, align: "center" },
+  { key: "day", label: "Age (Days)", width: 72, align: "center" },
   { key: "flock", label: "Flock size", width: 78, align: "right" },
   { key: "mort", label: "Mortality", width: 72, align: "right" },
-  { key: "trays", label: "Eggs trays", width: 78, align: "right" },
-  { key: "eggs", label: "Eggs Numbers", width: 90, align: "right" },
-  { key: "pct", label: "Percentage %", width: 90, align: "right" },
-  { key: "feed", label: "Feed(kg)", width: 70, align: "right" },
-  { key: "fpb", label: "Feed/Bird(gm)", width: 96, align: "right" },
-  { key: "remark", label: "Remark", width: 160, align: "left" },
+  { key: "type:culls_removed", label: "Culls", width: 64, align: "right" },
+  { key: "type:good_eggs", label: "Good eggs", width: 78, align: "right" },
+  { key: "type:broken_eggs", label: "Breakage", width: 72, align: "right" },
+  { key: "trays", label: "Trays", width: 64, align: "right" },
+  { key: "pct", label: "HD%", width: 64, align: "right" },
+  { key: "hhe", label: "HHE", width: 64, align: "right" },
+  { key: "feed", label: "Feeding (kgs)", width: 88, align: "right" },
+  { key: "fpb", label: "Feeding (gm/b/d)", width: 110, align: "right" },
+  { key: "remark", label: "Remark", width: 140, align: "left" },
 ];
 
 export function columnsForSheet(sheet: SheetKind): SheetColumn[] {
@@ -90,10 +95,15 @@ export function phaseBannerTitle(phase: LayerPhaseInfo): string {
   return PHASE_BANNER_TITLE[phase.id] ?? phase.title;
 }
 
+function blankUntilSaved(record: ShedDailyRecord, key: SheetColKey): boolean {
+  return record.filled === false && key !== "date" && key !== "day" && key !== "flock";
+}
+
 export function cellValue(record: ShedDailyRecord, key: SheetColKey): string {
+  if (blankUntilSaved(record, key)) return "";
   switch (key) {
     case "date":
-      return record.date;
+      return isoToSlashDate(record.date) || record.date;
     case "day":
       return String(record.dayNumber);
     case "flock":
@@ -116,6 +126,8 @@ export function cellValue(record: ShedDailyRecord, key: SheetColKey): string {
       return String(record.eggNumbers ?? 0);
     case "pct":
       return formatNumber(record.layPercent ?? 0, 2);
+    case "hhe":
+      return "";
     default:
       return "";
   }
@@ -123,7 +135,10 @@ export function cellValue(record: ShedDailyRecord, key: SheetColKey): string {
 
 export function displayCell(record: ShedDailyRecord, key: SheetColKey): string {
   const value = cellValue(record, key);
-  if (key === "ops" || key === "med" || key === "remark") return value || "—";
+  if (key === "ops" || key === "med" || key === "remark") {
+    if (record.filled === false) return "—";
+    return value || "N/A";
+  }
   return value;
 }
 
@@ -144,7 +159,7 @@ function typeNum(record: ShedDailyRecord, field: string): number {
 export function summarizeGroupCells(
   items: ShedDailyRecord[],
   cols: SheetColumn[],
-  opts: { label: string; mode: "week" | "month" },
+  opts: { label: string; mode: "week" | "month"; henHoused?: number },
 ): Record<string, string> {
   const days = items.length;
   const sumMort = items.reduce((s, r) => s + (r.mortality || 0), 0);
@@ -173,7 +188,7 @@ export function summarizeGroupCells(
       continue;
     }
     if (key === "day") {
-      out[key] = dayRange;
+      out[key] = opts.mode === "week" && last ? String(last.dayNumber) : dayRange;
       continue;
     }
     if (key === "flock") {
@@ -201,14 +216,19 @@ export function summarizeGroupCells(
       continue;
     }
     if (key === "pct") {
-      out[key] = formatNumber(avgLay, 2);
+      const eggItems = items.filter((r) => (r.eggNumbers ?? 0) > 0);
+      const birds = eggItems.reduce((s, r) => s + (r.flockSize || 0), 0);
+      const eggs = eggItems.reduce((s, r) => s + (r.eggNumbers || 0), 0);
+      out[key] = birds > 0 ? formatNumber((eggs / birds) * 100, 2) : formatNumber(avgLay, 2);
+      continue;
+    }
+    if (key === "hhe") {
+      out[key] =
+        opts.henHoused && sumEggs > 0 ? formatNumber((sumEggs / opts.henHoused) * 100, 2) : "—";
       continue;
     }
     if (key === "remark") {
-      out[key] =
-        opts.mode === "week"
-          ? `Week total · feed ${formatNumber(sumFeed, 1)} kg · mort ${sumMort}`
-          : `Month total · feed ${formatNumber(sumFeed, 1)} kg · mort ${sumMort}`;
+      out[key] = "—";
       continue;
     }
     if (key === "ops" || key === "med") {

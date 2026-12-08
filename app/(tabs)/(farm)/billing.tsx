@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect } from "@react-navigation/native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button } from "../../../components/ui/Button";
@@ -13,6 +14,7 @@ import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
   useCreateMitraBilling,
   useMitraBilling,
+  useMitraFarms,
   useMitraProfit,
   useMitraUnits,
 } from "../../../hooks/useMitra";
@@ -25,20 +27,31 @@ import {
 } from "../../../services/invoiceStorage";
 import { formatMitraUserMessage, getApiErrorMessage } from "../../../utils/apiErrors";
 import { canReadMitra, canWriteMitra } from "../../../utils/permissions";
-import type { InvoiceItem } from "../../../utils/invoiceTypes";
+import type { InvoiceData, InvoiceItem } from "../../../utils/invoiceTypes";
 import {
   BILL_BOOK_CATEGORIES,
+  allowedQtyUnits,
   billCategory,
   billEffectiveUnitPrice,
   billPayableAmount,
+  billUnitKey,
   EGGS_PER_TRAY,
+  TRAYS_PER_BOX,
   type BillBookKind,
 } from "../../../utils/billBookCategories";
 import {
   generateInvoicePdf,
   openInvoicePdf,
+  shareInvoiceByEmail,
+  shareInvoiceOnWhatsApp,
   shareInvoicePdf,
 } from "../../../utils/pdfGenerator";
+
+const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+function paise(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 function formatCurrency(value: number, language: string) {
   return `₹${value.toLocaleString(`${language}-IN`, {
@@ -56,6 +69,10 @@ function formatInvoiceDate(value: string) {
 function money(value: number | string | null | undefined): number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+function placeLine(parts: Array<string | null | undefined>): string {
+  return parts.map((part) => part?.trim()).filter(Boolean).join(", ");
 }
 
 function pad2(value: number) {
@@ -106,6 +123,12 @@ export default function BillingScreen() {
   const [customerName, setCustomerName] = useState(demoMode ? "Aarav Poultry Traders" : "");
   const [partyAddress, setPartyAddress] = useState("");
   const [partyContact, setPartyContact] = useState("");
+  const [gstOn, setGstOn] = useState(false);
+  const [gstRate, setGstRate] = useState("");
+  const [sellerGstin, setSellerGstin] = useState("");
+  const [buyerGstin, setBuyerGstin] = useState("");
+  const [hsnCode, setHsnCode] = useState("");
+  const [placeOfSupply, setPlaceOfSupply] = useState("");
   const [rateUnit, setRateUnit] = useState(category.defaultRateUnit);
   const [qtyUnit, setQtyUnit] = useState(category.defaultQtyUnit);
   const [quantity, setQuantity] = useState(demoMode ? "30" : "1");
@@ -140,20 +163,78 @@ export default function BillingScreen() {
   });
   const showEggConversionHint =
     billKind === "eggs" && invoiceTotal > 0 && Math.abs(invoiceTotal - qtyValue * priceValue) > 0.0001;
+  const gstQuote = useMemo(() => {
+    if (!gstOn || invoiceTotal <= 0) return null;
+    const ratePct = Number(gstRate);
+    const gstin = sellerGstin.trim().toUpperCase();
+    if (!Number.isFinite(ratePct) || ratePct <= 0 || ratePct > 100 || !GSTIN_RE.test(gstin)) return null;
+    const sellerState = gstin.slice(0, 2);
+    const pos = (placeOfSupply.trim() || sellerState);
+    if (!/^[0-9]{2}$/.test(pos)) return null;
+    const buyer = buyerGstin.trim().toUpperCase();
+    if (buyer && !GSTIN_RE.test(buyer)) return null;
+    const taxable = paise(invoiceTotal);
+    const tax = paise((taxable * ratePct) / 100);
+    const sameState = sellerState === pos;
+    const half = paise(tax / 2);
+    return {
+      ratePct,
+      sellerGstin: gstin,
+      buyerGstin: buyer || undefined,
+      hsn: hsnCode.trim() || undefined,
+      placeOfSupply: pos,
+      taxable,
+      cgst: sameState ? half : 0,
+      sgst: sameState ? paise(tax - half) : 0,
+      igst: sameState ? 0 : tax,
+      totalTax: tax,
+      grand: paise(taxable + tax),
+    };
+  }, [gstOn, invoiceTotal, gstRate, sellerGstin, buyerGstin, hsnCode, placeOfSupply]);
+  const payableTotal = gstQuote?.grand ?? invoiceTotal;
 
   const unitsQuery = useMitraUnits(liveApi && !isCustomer && mitraRead);
+  const farmsQuery = useMitraFarms(liveApi && !isCustomer && mitraRead);
   const billingQuery = useMitraBilling(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const profitQuery = useMitraProfit(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const createSale = useCreateMitraBilling(selectedUnitId);
+  const refetchFarms = farmsQuery.refetch;
+  const refetchUnits = unitsQuery.refetch;
+
+  useFocusEffect(
+    useCallback(() => {
+      if (!liveApi || isCustomer || !mitraRead) return;
+      void refetchFarms();
+      void refetchUnits();
+    }, [liveApi, isCustomer, mitraRead, refetchFarms, refetchUnits]),
+  );
 
   const units = unitsQuery.data?.items ?? [];
+  const farms = farmsQuery.data?.items ?? [];
+  const activeSheds = useMemo(() => farms.flatMap((farm) => farm.sheds), [farms]);
+  const selectedFarm = farms.find((farm) => farm.sheds.some((shed) => shed.id === selectedUnitId)) ?? null;
+  const selectedShed = farmsQuery.isSuccess
+    ? (activeSheds.find((shed) => shed.id === selectedUnitId) ?? null)
+    : (units.find((unit) => unit.id === selectedUnitId) ?? null);
+  const accountAddress = placeLine([
+    selectedShed?.address_line1 || selectedFarm?.address_line1,
+    selectedShed?.village_city || selectedFarm?.village_city,
+    selectedShed?.tehsil || selectedFarm?.tehsil,
+    selectedShed?.district || selectedFarm?.district,
+    selectedShed?.state || selectedFarm?.state,
+    selectedShed?.pincode || selectedFarm?.pincode,
+  ]);
+  const accountPhone = selectedShed?.contact_phone || selectedFarm?.contact_phone || "";
+  const accountName = selectedFarm?.name || "";
+  const accountShed = selectedShed?.name || "";
+  const accountProprietor = selectedShed?.proprietor?.trim() || "";
 
   useEffect(() => {
-    if (!liveApi) return;
-    if (selectedUnitId && units.some((unit) => unit.id === selectedUnitId)) return;
-    const fromParam = params.unitId && units.find((unit) => unit.id === params.unitId)?.id;
-    setSelectedUnitId(fromParam || units[0]?.id || null);
-  }, [liveApi, units, params.unitId, selectedUnitId]);
+    if (!liveApi || !farmsQuery.isSuccess) return;
+    if (selectedUnitId && activeSheds.some((shed) => shed.id === selectedUnitId)) return;
+    const fromParam = params.unitId ? activeSheds.find((shed) => shed.id === params.unitId)?.id : undefined;
+    setSelectedUnitId(fromParam || activeSheds[0]?.id || null);
+  }, [liveApi, farmsQuery.isSuccess, activeSheds, params.unitId, selectedUnitId]);
 
   useEffect(() => {
     if (liveApi) {
@@ -192,12 +273,17 @@ export default function BillingScreen() {
     if (!liveApi || !billingQuery.data) return [];
     const grouped = new Map<string, InvoiceRecord>();
     for (const sale of billingQuery.data.items) {
-      const existing = grouped.get(sale.invoice_no);
+      const qty = money(sale.quantity);
+      const taxable = money(sale.taxable_value_inr);
+      const lineAmount = taxable > 0 ? taxable : money(sale.amount_inr);
       const line = {
         description: sale.item,
-        quantity: money(sale.quantity),
-        unitPrice: money(sale.rate_inr),
+        quantity: qty,
+        unitPrice: qty > 0 ? lineAmount / qty : money(sale.rate_inr),
       };
+      const remarkParts = (sale.remarks ?? "").split(" · ").map((part) => part.trim()).filter(Boolean);
+      const tax = money(sale.total_tax_inr);
+      const existing = grouped.get(sale.invoice_no);
       if (existing) {
         existing.items.push(line);
         existing.total += money(sale.amount_inr);
@@ -210,19 +296,45 @@ export default function BillingScreen() {
         invoiceDate: formatInvoiceDate(sale.sale_date),
         createdAt: sale.created_at,
         customerName: sale.buyer,
-        sellerName: user?.name || t("Poultry Farm"),
-        businessName: user?.farmName?.trim() || user?.name || t("Poultry Farm"),
-        sellerPhone: user?.phone,
+        sellerName: accountProprietor || user?.name || t("Poultry Farm"),
+        sellerPhone: accountPhone || user?.phone,
         sellerEmail: user?.email,
+        businessName: accountName || user?.farmName?.trim() || user?.name || t("Poultry Farm"),
+        sellerShed: accountShed,
+        sellerAddress: accountAddress,
+        partyAddress: remarkParts[0],
+        partyContact: remarkParts[1],
         total: money(sale.amount_inr),
         pdfUri: "",
         items: [line],
+        gst:
+          tax > 0
+            ? {
+                ratePct: money(sale.gst_rate_pct),
+                sellerGstin: "",
+                buyerGstin: sale.buyer_gstin || undefined,
+                hsn: sale.hsn_sac || undefined,
+                placeOfSupply: sale.place_of_supply_state || "",
+                taxable,
+                cgst: money(sale.cgst_inr),
+                sgst: money(sale.sgst_inr),
+                igst: money(sale.igst_inr),
+                totalTax: tax,
+                grand: money(sale.amount_inr),
+              }
+            : undefined,
       });
     }
     return [...grouped.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [liveApi, billingQuery.data, t, user]);
+  }, [liveApi, billingQuery.data, t, user, accountProprietor, accountPhone, accountName, accountShed, accountAddress]);
 
   const displayedInvoices = liveApi ? liveInvoices : invoices;
+
+  const selectRateUnit = (unit: string) => {
+    setRateUnit(unit);
+    const allowed = allowedQtyUnits(billKind, unit);
+    if (!allowed.includes(qtyUnit)) setQtyUnit(allowed[0] ?? qtyUnit);
+  };
 
   const selectBillKind = (kind: BillBookKind) => {
     const next = billCategory(kind);
@@ -255,8 +367,8 @@ export default function BillingScreen() {
       return;
     }
 
-    if (liveApi && !selectedUnitId) {
-      setMessage(t("Add a farm unit before creating invoices."));
+    if (liveApi && (!selectedUnitId || !selectedShed)) {
+      setMessage(t("Choose a shed that is still on the farm. A shed in Trash cannot take a new bill."));
       setMessageIsError(true);
       return;
     }
@@ -264,6 +376,12 @@ export default function BillingScreen() {
     const saleDate = toIsoDate(billDate.trim() || todayDisplay());
     if (!saleDate) {
       setMessage(t("Enter the date as dd/mm/yyyy."));
+      setMessageIsError(true);
+      return;
+    }
+
+    if (gstOn && !gstQuote) {
+      setMessage(t("Enter a valid seller GSTIN and a GST rate between 0 and 100. Place of supply is the 2-digit state code."));
       setMessageIsError(true);
       return;
     }
@@ -285,9 +403,9 @@ export default function BillingScreen() {
       t(category.itemLabel),
       `${qty} ${t(qtyUnit)}`,
       `${t(rateUnit)} ₹${rate}`,
-      billKind === "eggs" && qtyUnit === "Tray" ? `1 ${t("Tray")} = ${EGGS_PER_TRAY} ${t("Eggs")}` : null,
-      partyAddress.trim() ? partyAddress.trim() : null,
-      partyContact.trim() ? partyContact.trim() : null,
+      billKind === "eggs" && (qtyUnit === "Tray" || qtyUnit === "Box (10 tray)")
+        ? `1 ${t("Tray")} = ${EGGS_PER_TRAY} ${t("Eggs")}`
+        : null,
     ]
       .filter(Boolean)
       .join(" · ");
@@ -298,35 +416,69 @@ export default function BillingScreen() {
     const now = new Date();
     const invoiceNumber = `PT-${now.getTime()}`;
     try {
-      const farmLabel = user.farmName?.trim() || user.name || t("Poultry Farm");
+      const farmLabel = accountName || user.farmName?.trim() || user.name || t("Poultry Farm");
       const invoiceDetails = {
         invoiceNumber,
         invoiceDate: formatInvoiceDate(`${saleDate}T12:00:00`),
-        sellerName: user.name || farmLabel,
+        sellerName: accountProprietor || user.name || farmLabel,
         businessName: farmLabel,
-        sellerPhone: user.phone,
+        sellerPhone: accountPhone || user.phone,
         sellerEmail: user.email,
+        sellerShed: accountShed,
+        sellerAddress: accountAddress,
+        partyAddress: partyAddress.trim() || undefined,
+        partyContact: partyContact.trim() || undefined,
         customerName: customerName.trim(),
         items,
+        gst: gstQuote ?? undefined,
       };
 
       if (liveApi) {
-        await createSale.mutateAsync({
+        const saved = await createSale.mutateAsync({
           invoice_no: invoiceNumber,
           sale_date: saleDate,
           buyer: customerName.trim(),
           item: description,
           quantity: qty,
-          qty_unit: qtyUnit.toLowerCase().replace(/\s+/g, "_").slice(0, 24),
-          rate_inr: lineUnitPrice,
+          qty_unit: billUnitKey(qtyUnit),
+          rate_inr: rate,
           amount_inr: total,
-          received_inr: total,
-          balance_inr: 0,
+          bill_kind: billKind,
+          rate_unit: billUnitKey(rateUnit),
+          remarks: [partyAddress.trim(), partyContact.trim()].filter(Boolean).join(" · ") || null,
           pay_mode: "cash",
-          invoice_kind: "receipt",
+          invoice_kind: gstQuote ? "tax_invoice" : "receipt",
+          ...(gstQuote
+            ? {
+                gst_rate_pct: gstQuote.ratePct,
+                seller_gstin: gstQuote.sellerGstin,
+                buyer_gstin: gstQuote.buyerGstin ?? null,
+                hsn_sac: gstQuote.hsn ?? null,
+                place_of_supply_state: gstQuote.placeOfSupply,
+              }
+            : { received_inr: total, balance_inr: 0 }),
         });
+        const savedTax = Number(saved.total_tax_inr);
+        const pdfDetails = savedTax > 0
+          ? {
+              ...invoiceDetails,
+              gst: {
+                ratePct: Number(saved.gst_rate_pct),
+                sellerGstin: gstQuote?.sellerGstin ?? "",
+                buyerGstin: saved.buyer_gstin || undefined,
+                hsn: saved.hsn_sac || undefined,
+                placeOfSupply: saved.place_of_supply_state || "",
+                taxable: Number(saved.taxable_value_inr),
+                cgst: Number(saved.cgst_inr),
+                sgst: Number(saved.sgst_inr),
+                igst: Number(saved.igst_inr),
+                totalTax: savedTax,
+                grand: Number(saved.amount_inr),
+              },
+            }
+          : invoiceDetails;
         try {
-          await generateInvoicePdf(invoiceDetails);
+          await generateInvoicePdf(pdfDetails);
         } catch {
           // PDF is optional when the sale is already stored on the server.
         }
@@ -337,7 +489,7 @@ export default function BillingScreen() {
           id: invoiceNumber,
           userId: user.id,
           createdAt: now.toISOString(),
-          total,
+          total: gstQuote?.grand ?? total,
           pdfUri,
         };
         await saveInvoice(invoice);
@@ -364,20 +516,27 @@ export default function BillingScreen() {
     }
   };
 
+  const pdfFromInvoice = (invoice: InvoiceRecord): InvoiceData => ({
+    invoiceNumber: invoice.invoiceNumber,
+    invoiceDate: invoice.invoiceDate,
+    sellerName: invoice.sellerName,
+    businessName: invoice.businessName,
+    sellerPhone: invoice.sellerPhone,
+    sellerEmail: invoice.sellerEmail,
+    sellerShed: invoice.sellerShed,
+    sellerAddress: invoice.sellerAddress,
+    partyAddress: invoice.partyAddress,
+    partyContact: invoice.partyContact,
+    customerName: invoice.customerName,
+    items: invoice.items,
+    gst: invoice.gst,
+  });
+
   const handleOpenInvoice = async (invoice: InvoiceRecord) => {
     setMessage("");
     try {
       if (liveApi && !invoice.pdfUri) {
-        const pdfUri = await generateInvoicePdf({
-          invoiceNumber: invoice.invoiceNumber,
-          invoiceDate: invoice.invoiceDate,
-          sellerName: invoice.sellerName,
-          businessName: invoice.businessName,
-          sellerPhone: invoice.sellerPhone,
-          sellerEmail: invoice.sellerEmail,
-          customerName: invoice.customerName,
-          items: invoice.items,
-        });
+        const pdfUri = await generateInvoicePdf(pdfFromInvoice(invoice));
         await openInvoicePdf({ ...invoice, pdfUri });
         return;
       }
@@ -398,16 +557,7 @@ export default function BillingScreen() {
     setSharingInvoiceId(invoice.id);
     try {
       if (liveApi && !invoice.pdfUri) {
-        const pdfUri = await generateInvoicePdf({
-          invoiceNumber: invoice.invoiceNumber,
-          invoiceDate: invoice.invoiceDate,
-          sellerName: invoice.sellerName,
-          businessName: invoice.businessName,
-          sellerPhone: invoice.sellerPhone,
-          sellerEmail: invoice.sellerEmail,
-          customerName: invoice.customerName,
-          items: invoice.items,
-        });
+        const pdfUri = await generateInvoicePdf(pdfFromInvoice(invoice));
         await shareInvoicePdf({ ...invoice, pdfUri });
         return;
       }
@@ -419,6 +569,25 @@ export default function BillingScreen() {
           ? error.message
           : t("Could not share the invoice. Please try again."),
       );
+      setMessageIsError(true);
+    } finally {
+      setSharingInvoiceId(null);
+    }
+  };
+
+  const shareInvoiceByChannel = async (invoice: InvoiceRecord, channel: "whatsapp" | "email") => {
+    setMessage("");
+    setSharingInvoiceId(invoice.id);
+    try {
+      let ready = invoice;
+      if (!invoice.pdfUri) {
+        ready = { ...invoice, pdfUri: await generateInvoicePdf(pdfFromInvoice(invoice)) };
+      }
+      if (channel === "whatsapp") await shareInvoiceOnWhatsApp(ready);
+      else await shareInvoiceByEmail(ready);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") return;
+      setMessage(error instanceof Error ? error.message : t("Could not share the invoice. Please try again."));
       setMessageIsError(true);
     } finally {
       setSharingInvoiceId(null);
@@ -511,6 +680,41 @@ export default function BillingScreen() {
                 </View>
               ) : null}
 
+              {liveApi && farms.length ? (
+                <View style={{ marginBottom: 16, gap: 12 }}>
+                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
+                    {t("Bill history")}
+                  </Text>
+                  {farms.map((farm) => (
+                    <View key={farm.id} style={{ gap: 8 }}>
+                      <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{farm.name}</Text>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                        {farm.sheds.map((shed) => {
+                          const active = shed.id === selectedUnitId;
+                          return (
+                            <Pressable
+                              key={shed.id}
+                              onPress={() => setSelectedUnitId(shed.id)}
+                              style={{
+                                minHeight: 34,
+                                borderRadius: 999,
+                                borderWidth: 1,
+                                borderColor: active ? "#14532D" : colors.line,
+                                backgroundColor: active ? "#DCFCE7" : colors.card,
+                                paddingHorizontal: 12,
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{shed.name}</Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+
               <View
                 style={{
                   flexDirection: isWideLayout ? "row" : "column",
@@ -584,6 +788,49 @@ export default function BillingScreen() {
                       );
                     })}
                   </View>
+
+                  {liveApi && (accountName || accountShed) ? (
+                    <View style={{ marginBottom: 14, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                      {[
+                        {
+                          title: t("Farm"),
+                          lines: [accountName, accountShed, accountProprietor, accountAddress, accountPhone],
+                        },
+                        {
+                          title: t("Account details"),
+                          lines: [accountName, accountShed, accountAddress, accountPhone],
+                        },
+                        {
+                          title: t("Stamp and sign"),
+                          lines: [accountProprietor || accountName, t("Authorised signatory")],
+                        },
+                      ].map((box) => (
+                        <View
+                          key={box.title}
+                          style={{
+                            flexGrow: 1,
+                            flexBasis: 180,
+                            minHeight: 96,
+                            borderWidth: 1.5,
+                            borderColor: "#14532D",
+                            borderRadius: 12,
+                            backgroundColor: colors.card,
+                            padding: 10,
+                            gap: 2,
+                          }}
+                        >
+                          <Text style={{ color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 10, textTransform: "uppercase" }}>
+                            {box.title}
+                          </Text>
+                          {box.lines.filter(Boolean).map((line, index) => (
+                            <Text key={`${box.title}-${index}`} style={{ color: colors.ink, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                              {line}
+                            </Text>
+                          ))}
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
 
                   <View style={{ gap: 14 }}>
                     <View>
@@ -664,7 +911,7 @@ export default function BillingScreen() {
                           return (
                             <Pressable
                               key={unit}
-                              onPress={() => setRateUnit(unit)}
+                              onPress={() => selectRateUnit(unit)}
                               style={{
                                 minHeight: 32,
                                 borderRadius: 999,
@@ -706,9 +953,11 @@ export default function BillingScreen() {
                       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
                         {category.qtyUnits.map((unit) => {
                           const active = unit === qtyUnit;
+                          const enabled = allowedQtyUnits(billKind, rateUnit).includes(unit);
                           return (
                             <Pressable
                               key={unit}
+                              disabled={!enabled}
                               onPress={() => setQtyUnit(unit)}
                               style={{
                                 minHeight: 32,
@@ -718,6 +967,7 @@ export default function BillingScreen() {
                                 backgroundColor: active ? "#F0FDF4" : colors.card,
                                 paddingHorizontal: 12,
                                 justifyContent: "center",
+                                opacity: enabled ? 1 : 0.35,
                               }}
                             >
                               <Text
@@ -736,6 +986,78 @@ export default function BillingScreen() {
                     </View>
                   </View>
 
+                  <Pressable
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: gstOn }}
+                    onPress={() => setGstOn((current) => !current)}
+                    style={{
+                      marginTop: 16,
+                      minHeight: 44,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: gstOn ? "#14532D" : colors.line,
+                      backgroundColor: gstOn ? "#DCFCE7" : colors.card,
+                      paddingHorizontal: 12,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{t("GST invoice")}</Text>
+                    <Text style={{ color: gstOn ? "#14532D" : colors.muted, fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                      {gstOn ? t("On") : t("Off")}
+                    </Text>
+                  </Pressable>
+                  {gstOn ? (
+                    <View style={{ marginTop: 10, gap: 10 }}>
+                      <TextInput
+                        accessibilityLabel={t("Seller GSTIN")}
+                        autoCapitalize="characters"
+                        onChangeText={setSellerGstin}
+                        placeholder={t("Seller GSTIN")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={sellerGstin}
+                      />
+                      <TextInput
+                        accessibilityLabel={t("GST rate percent")}
+                        keyboardType="decimal-pad"
+                        onChangeText={setGstRate}
+                        placeholder={t("GST %")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={gstRate}
+                      />
+                      <TextInput
+                        accessibilityLabel={t("Place of supply")}
+                        keyboardType="number-pad"
+                        maxLength={2}
+                        onChangeText={setPlaceOfSupply}
+                        placeholder={t("Place of supply state code")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={placeOfSupply}
+                      />
+                      <TextInput
+                        accessibilityLabel={t("HSN")}
+                        onChangeText={setHsnCode}
+                        placeholder={t("HSN or SAC")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={hsnCode}
+                      />
+                      <TextInput
+                        accessibilityLabel={t("Buyer GSTIN")}
+                        autoCapitalize="characters"
+                        onChangeText={setBuyerGstin}
+                        placeholder={t("Buyer GSTIN, optional")}
+                        placeholderTextColor="#94A3B8"
+                        style={fieldStyle}
+                        value={buyerGstin}
+                      />
+                    </View>
+                  ) : null}
+
                   <View
                     style={{
                       marginTop: 16,
@@ -749,14 +1071,22 @@ export default function BillingScreen() {
                         {t("Total payable amount")}
                       </Text>
                       <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 20 }}>
-                        {formatCurrency(invoiceTotal, language)}
+                        {formatCurrency(payableTotal, language)}
                       </Text>
                     </View>
                     {showEggConversionHint ? (
                       <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                        {t("1 tray = 100 eggs")}
+                        {qtyUnit === "Box (10 tray)"
+                          ? `1 ${t("Box")} = ${TRAYS_PER_BOX} ${t("Tray")} = ${EGGS_PER_TRAY * TRAYS_PER_BOX} ${t("Eggs")}`
+                          : `1 ${t("Tray")} = ${EGGS_PER_TRAY} ${t("Eggs")}`}
                         {" · "}
                         {formatCurrency(effectiveUnitPrice, language)}/{t(qtyUnit)}
+                      </Text>
+                    ) : null}
+                    {gstQuote ? (
+                      <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                        {t("GST")} {gstQuote.ratePct}% · {formatCurrency(gstQuote.totalTax, language)} · {t("Total")}{" "}
+                        {formatCurrency(gstQuote.grand, language)}
                       </Text>
                     ) : null}
                   </View>
@@ -793,7 +1123,7 @@ export default function BillingScreen() {
                   }}
                 >
                   <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {t("Saved invoices")}
+                    {accountName && accountShed ? `${accountName} · ${accountShed}` : t("Saved invoices")}
                   </Text>
                   {isLoadingInvoices ? (
                     <View style={{ alignItems: "center", padding: 24 }}>
@@ -870,6 +1200,42 @@ export default function BillingScreen() {
                             }}
                           >
                             <Ionicons color="#1D4ED8" name="share-outline" size={19} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel={`${t("WhatsApp")} ${invoice.invoiceNumber}`}
+                            accessibilityRole="button"
+                            className="cursor-pointer"
+                            disabled={sharingInvoiceId !== null}
+                            onPress={() => void shareInvoiceByChannel(invoice, "whatsapp")}
+                            style={{
+                              width: 42,
+                              height: 42,
+                              marginLeft: 6,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              borderRadius: 13,
+                              backgroundColor: "#DCFCE7",
+                            }}
+                          >
+                            <Ionicons color="#15803D" name="logo-whatsapp" size={19} />
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel={`${t("Email")} ${invoice.invoiceNumber}`}
+                            accessibilityRole="button"
+                            className="cursor-pointer"
+                            disabled={sharingInvoiceId !== null}
+                            onPress={() => void shareInvoiceByChannel(invoice, "email")}
+                            style={{
+                              width: 42,
+                              height: 42,
+                              marginLeft: 6,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              borderRadius: 13,
+                              backgroundColor: "#FEF3C7",
+                            }}
+                          >
+                            <Ionicons color="#B45309" name="mail-outline" size={19} />
                           </Pressable>
                         </View>
                       ))}

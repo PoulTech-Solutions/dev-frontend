@@ -11,13 +11,31 @@ export interface InvoiceData {
   sellerName: string;
   sellerPhone?: string;
   sellerEmail?: string;
-  /**
-   * Farm / business name for the invoice header, watermark, and Bill From.
-   * Falls back to sellerName when omitted.
-   */
+  /** Farm name on the invoice header and Bill From. */
   businessName?: string;
+  /** Shed name on this bill. */
+  sellerShed?: string;
+  /** Farm or shed address shown in the account block. */
+  sellerAddress?: string;
+  /** Customer address and phone printed on the bill. */
+  partyAddress?: string;
+  partyContact?: string;
   invoiceDate: string;
   items: InvoiceItem[];
+  /** Present only when this invoice includes GST. */
+  gst?: {
+    ratePct: number;
+    sellerGstin: string;
+    buyerGstin?: string;
+    hsn?: string;
+    placeOfSupply: string;
+    taxable: number;
+    cgst: number;
+    sgst: number;
+    igst: number;
+    totalTax: number;
+    grand: number;
+  };
   /** Defaults to ₹ on HTML / Rs. on PDF (Helvetica). */
   currency?: string;
 }

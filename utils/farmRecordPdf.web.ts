@@ -159,7 +159,7 @@ export async function generateFarmRecordPdf(input: {
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(6.2);
         pdf.setTextColor(...hexToRgb(SHEET_COLORS.ink));
-        const text = pdf.splitTextToSize(profileDisplayCell(record, col.key), w - 1.2) as string[];
+        const text = pdf.splitTextToSize(profileDisplayCell(record, col.key, input.book.henHoused), w - 1.2) as string[];
         const tx =
           col.align === "right" ? x + w - 0.8 : col.align === "center" ? x + w / 2 : x + 0.8;
         const align = col.align === "left" ? "left" : col.align;

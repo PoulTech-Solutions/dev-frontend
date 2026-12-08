@@ -36,13 +36,13 @@ import {
   dayRangeForWeek,
   flockBookFromRecordBook,
   mergeRecordBookMeta,
-  weekFooterSummaryLine,
   weekNoFromAgeDay,
 } from "../../../utils/recordBookApi";
 import { minRecordBookAgeDay, recordBookStartAgeDay } from "../../../utils/layerFlockSetup";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { formatApiUserMessage } from "../../../utils/apiErrors";
+import { isoToSlashDate } from "../../../utils/dateInput";
 import {
   buildDailyRecord,
   calcEggNumbers,
@@ -447,6 +447,10 @@ export default function ShedBookScreen() {
       const v = record?.typeData?.[def.key];
       if (v != null) next[def.key] = String(v);
     });
+    if (record?.eggNumbers != null && next.good_eggs == null) {
+      const broken = Number(next.broken_eggs ?? 0) || 0;
+      next.good_eggs = String(Math.max(0, record.eggNumbers - broken));
+    }
     setTypeFields(next);
   }, [dailyProfile, period]);
 
@@ -514,7 +518,7 @@ export default function ShedBookScreen() {
   const saveSetup = async () => {
     if (!farm || !shed) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(hatchDate.trim())) {
-      setMessage(t("Enter a full hatch date like 2026/11/20."));
+      setMessage(t("Enter a full hatch date like 20/11/2026."));
       return;
     }
     const chicks = Number(chicksReceived) || 0;
@@ -549,11 +553,19 @@ export default function ShedBookScreen() {
   const saveEntry = async () => {
     if (!farm || !shed) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date.trim()) || !flockSize.trim()) {
-      setMessage(t("Enter a full date (YYYY/MM/DD) and flock size."));
+      setMessage(t("Enter a full date (DD/MM/YYYY) and flock size."));
       return;
     }
-    const trays = Number(eggTrays) || 0;
-    const eggs = eggNumbers.trim() ? Number(eggNumbers) : calcEggNumbers(trays);
+    const layingEntry = useLayerPhases && period === "laying";
+    const goodEggs = Number(typeFields.good_eggs) || 0;
+    const brokenEggs = Number(typeFields.broken_eggs) || 0;
+    const typedTotal = goodEggs + brokenEggs;
+    const trays = layingEntry ? typedTotal / 30 : Number(eggTrays) || 0;
+    const eggs = layingEntry
+      ? typedTotal
+      : eggNumbers.trim()
+        ? Number(eggNumbers)
+        : calcEggNumbers(trays);
     const typeDefs = formTypeFields(dailyProfile, period);
     const typeData = parseTypeFieldsFromStrings(typeFields, typeDefs);
     const record = buildDailyRecord({
@@ -839,9 +851,16 @@ export default function ShedBookScreen() {
   const previewDay = dayNumberFromHatch(book.hatchDate || date, date);
   const previewPhase = resolvePhase(previewDay);
   const previewFeedPerBird = calcFeedPerBirdG(Number(feedKg) || 0, Number(flockSize) || 0);
-  const previewEggs = eggNumbers.trim() ? Number(eggNumbers) : calcEggNumbers(Number(eggTrays) || 0);
-  const previewLay = calcLayPercent(previewEggs, Number(flockSize) || 0);
   const showLayingColumns = useLayerPhases && period === "laying";
+  const previewGood = Number(typeFields.good_eggs) || 0;
+  const previewBroken = Number(typeFields.broken_eggs) || 0;
+  const previewEggs = showLayingColumns
+    ? previewGood + previewBroken
+    : eggNumbers.trim()
+      ? Number(eggNumbers)
+      : calcEggNumbers(Number(eggTrays) || 0);
+  const previewLay = calcLayPercent(previewEggs, Number(flockSize) || 0);
+  const previewTrays = previewEggs / 30;
   const showBroilerOps = dailyProfile === "broiler_like" || dailyProfile === "pullet";
   const entryTypeFields = formTypeFields(dailyProfile, period);
   const recordBookTypeLabel = farmTypeRecordLabel(farmType);
@@ -857,7 +876,7 @@ export default function ShedBookScreen() {
       >
         {cols.map((col) => (
           <GridCell key={col.key} align={col.align} background={bg} width={col.width}>
-            {profileDisplayCell(record, col.key)}
+            {profileDisplayCell(record, col.key, book.henHoused)}
           </GridCell>
         ))}
       </Pressable>
@@ -876,6 +895,7 @@ export default function ShedBookScreen() {
     const cells = summarizeGroupCells(group.items, cols, {
       label: summaryLabel,
       mode: collapseMode,
+      henHoused: book.henHoused,
     });
     return (
       <View
@@ -1015,23 +1035,66 @@ export default function ShedBookScreen() {
                   {collapseMode === "week" && recordBook
                     ? (() => {
                         const weekNo = Number(group.key.replace("week-", ""));
-                        const line = weekFooterSummaryLine(weekNo, recordBook);
-                        if (!line) return null;
+                        const week = recordBook.weeks.find((item) => item.week_no === weekNo);
+                        if (!week) return null;
+                        const footer = week.footer;
+                        const showLayStd = weekNo >= 18;
+                        const lastMetric =
+                          weekNo === 1
+                            ? `ECM ${n(footer.ecm)}`
+                            : `${t("Cum mort")} ${n(footer.cumulative_mortality ?? 0)}`;
+                        const line = [
+                          `${t("Week")} ${weekNo}`,
+                          `${t("Flock")} ${n(footer.ending_flock)}`,
+                          `${t("Mortality")} ${n(footer.total_mortality)}`,
+                          `${t("Feed")} ${formatNumber(footer.total_feed_kg, 2)}`,
+                          `${t("Feed/bird")} ${formatNumber(footer.avg_feed_per_bird_g, 2)} g`,
+                          `${t("Std feed")} ${formatNumber(footer.std_feed_g, 1)} g`,
+                          lastMetric,
+                        ].join(" · ");
+                        const actualText =
+                          footer.actual_prod_percent != null
+                            ? `[${formatNumber(footer.actual_prod_percent, 2)}%]`
+                            : "—";
                         return (
                           <View
                             key={`${group.key}-pdf-footer`}
                             style={{
                               width: tableWidth,
+                              flexDirection: "row",
+                              alignItems: "flex-start",
                               backgroundColor: "#E0E7FF",
-                              borderBottomWidth: 1,
+                              borderBottomWidth: 1.5,
                               borderBottomColor: SHEET_COLORS.grid,
-                              paddingHorizontal: 10,
-                              paddingVertical: 8,
                             }}
                           >
-                            <Text style={{ color: "#312E81", fontFamily: "Poppins_600SemiBold", fontSize: 10 }} numberOfLines={3}>
-                              {line}
-                            </Text>
+                            <View style={{ flex: 1, minHeight: 36, justifyContent: "center", paddingHorizontal: 10, paddingVertical: 8 }}>
+                              <Text numberOfLines={1} style={{ color: "#1E1B4B", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                                {line}
+                              </Text>
+                            </View>
+                            {showLayStd ? (
+                              <View style={{ borderLeftWidth: 1.5, borderLeftColor: SHEET_COLORS.grid, minWidth: 168 }}>
+                                <View
+                                  style={{
+                                    minHeight: 36,
+                                    justifyContent: "center",
+                                    paddingHorizontal: 10,
+                                    borderBottomWidth: 1,
+                                    borderBottomColor: SHEET_COLORS.grid,
+                                  }}
+                                >
+                                  <Text numberOfLines={1} style={{ color: "#1E1B4B", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                                    {`${t("Std prod")} ${formatNumber(footer.std_prod_percent, 2)}%`}
+                                  </Text>
+                                </View>
+                                <View style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 10 }}>
+                                  <Text numberOfLines={1} style={{ color: "#312E81", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                                    {`${t("Actual")} ${actualText}`}
+                                  </Text>
+                                </View>
+                              </View>
+                            ) : null}
                           </View>
                         );
                       })()
@@ -1314,10 +1377,10 @@ export default function ShedBookScreen() {
 
       <FormModal onClose={() => setSetupOpen(false)} title="Flock setup" visible={setupOpen}>
         <DateField
-          hint={t("Type 2026 then month and day — / is added automatically")}
-          label={t("Hatch date (YYYY/MM/DD)")}
+          hint={t("Type day / month / year — slashes are added for you")}
+          label={t("Hatch date (DD/MM/YYYY)")}
           onChangeIso={setHatchDate}
-          placeholder="2026/11/20"
+          placeholder="20/11/2026"
           value={hatchDate}
         />
         <Field
@@ -1390,20 +1453,27 @@ export default function ShedBookScreen() {
         </View>
 
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
-          <View style={{ flex: 1, minWidth: 160 }}>
-            <DateField
-              hint={t("Type 2026 then month and day — / is added automatically")}
-              label={t("Date (YYYY/MM/DD)")}
-              onChangeIso={(iso) => {
-                setDate(iso);
-                if (iso) syncPeriodFromDate(iso);
-              }}
-              placeholder="2026/11/20"
-              value={date}
-            />
+          <View style={{ flex: 1, minWidth: 160, marginBottom: 10 }}>
+            <Text style={{ marginBottom: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>
+              {t("Date (DD/MM/YYYY)")}
+            </Text>
+            <View style={{ minHeight: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 10, backgroundColor: colors.cardSoft, justifyContent: "center", paddingHorizontal: 12 }}>
+              <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{isoToSlashDate(date) || "—"}</Text>
+            </View>
+            <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+              {t("Fixed from your flock start date")}
+            </Text>
           </View>
-          <View style={{ flex: 1, minWidth: 160 }}>
-            <Field keyboardType="numeric" label={t("Flock size")} onChangeText={setFlockSize} value={flockSize} />
+          <View style={{ flex: 1, minWidth: 160, marginBottom: 10 }}>
+            <Text style={{ marginBottom: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>
+              {t("Flock size")}
+            </Text>
+            <View style={{ minHeight: 44, borderWidth: 1, borderColor: colors.line, borderRadius: 10, backgroundColor: colors.cardSoft, justifyContent: "center", paddingHorizontal: 12 }}>
+              <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 14 }}>{n(Math.max(0, Number(flockSize) || 0))}</Text>
+            </View>
+            <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+              {t("Opening birds. Mortality sets the next day.")}
+            </Text>
           </View>
           <View style={{ flex: 1, minWidth: 160 }}>
             <Field keyboardType="numeric" label={t("Mortality")} onChangeText={setMortality} value={mortality} />
@@ -1421,16 +1491,7 @@ export default function ShedBookScreen() {
               />
             </View>
           ))}
-          {showLayingColumns ? (
-            <>
-              <View style={{ flex: 1, minWidth: 160 }}>
-                <Field keyboardType="decimal-pad" label={t("Eggs trays")} onChangeText={setEggTrays} value={eggTrays} />
-              </View>
-              <View style={{ flex: 1, minWidth: 160 }}>
-                <Field keyboardType="numeric" label={t("Eggs numbers")} onChangeText={setEggNumbers} placeholder={t("Auto from trays if empty")} value={eggNumbers} />
-              </View>
-            </>
-          ) : useLayerPhases || showBroilerOps ? (
+          {!showLayingColumns && (useLayerPhases || showBroilerOps) ? (
             <>
               <View style={{ flex: 1, minWidth: 160 }}>
                 <Field label={t("Operations/Vaccination")} onChangeText={setOps} value={ops} />
@@ -1442,17 +1503,13 @@ export default function ShedBookScreen() {
           ) : null}
         </View>
 
-        {showLayingColumns ? (
-          <>
-            <Field label={t("Operations/Vaccination")} onChangeText={setOps} value={ops} />
-            <Field label={t("Medication")} onChangeText={setMedicine} value={medicine} />
-          </>
-        ) : null}
         <Field label={t("Remark")} onChangeText={setRemark} value={remark} />
 
         <View style={{ borderRadius: 12, backgroundColor: colors.cardSoft, padding: 12, marginBottom: 12 }}>
           <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>{t("Auto calculated")}</Text>
           <Text style={{ marginTop: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+            {t("Birds left")} {n(Math.max(0, (Number(flockSize) || 0) - (Number(mortality) || 0)))}
+            {" · "}
             {t("Feed/bird (gm)")} {formatNumber(previewFeedPerBird)}
             {showLayingColumns ? ` · ${t("Eggs numbers")} ${n(previewEggs)} · ${t("Percentage %")} ${formatNumber(previewLay)}` : ""}
           </Text>
@@ -1482,7 +1539,7 @@ export default function ShedBookScreen() {
               key={field.key}
               label={t(field.label)}
               onChangeIso={(iso) => setBatchForm((current) => ({ ...current, [field.key]: iso }))}
-              placeholder="2026/11/20"
+              placeholder="20/11/2026"
               value={batchForm[field.key] ?? ""}
             />
           ) : (

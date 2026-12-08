@@ -41,7 +41,7 @@ export const LAYER_PHASES: LayerPhaseInfo[] = [
     sheet: "laying",
     period: "laying",
     weekFrom: 35,
-    weekTo: 68,
+    weekTo: 70,
   },
   {
     id: "phase3",
@@ -49,8 +49,8 @@ export const LAYER_PHASES: LayerPhaseInfo[] = [
     shortTitle: "Phase-3",
     sheet: "laying",
     period: "laying",
-    weekFrom: 69,
-    weekTo: null,
+    weekFrom: 71,
+    weekTo: 102,
   },
 ];
 

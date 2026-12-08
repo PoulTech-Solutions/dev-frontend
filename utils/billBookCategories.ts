@@ -53,8 +53,8 @@ export function billCategory(kind: BillBookKind): BillBookCategory {
   return BILL_BOOK_CATEGORIES.find((item) => item.id === kind) ?? BILL_BOOK_CATEGORIES[0]!;
 }
 
-/** Eggs per tray — used to convert between egg / tray / box rate & qty units. */
-export const EGGS_PER_TRAY = 100;
+/** Eggs per tray. One box is 10 trays. */
+export const EGGS_PER_TRAY = 30;
 export const TRAYS_PER_BOX = 10;
 
 const EGG_QTY_IN_EGGS: Record<string, number> = {
@@ -69,10 +69,51 @@ const EGG_RATE_IN_EGGS: Record<string, number> = {
   "Per 100 eggs": 100,
 };
 
+const MATCHED_QTY: Record<Exclude<BillBookKind, "eggs">, Record<string, string>> = {
+  litter: {
+    "Per sq.ft": "Sq. feet",
+    "Brass tally": "Brass tally",
+    "Per bag": "Bag",
+    Line: "Line",
+  },
+  culls: {
+    "Per bird": "Birds",
+    "Per kg": "Kg",
+  },
+  gunny: {
+    "Per bag": "Bags",
+    "Per kg": "Kg",
+  },
+};
+
+/** Quantity chips that stay available for the selected rate. */
+export function allowedQtyUnits(kind: BillBookKind, rateUnit: string): string[] {
+  if (kind === "eggs") return ["Tray", "Eggs", "Box (10 tray)"];
+  const match = MATCHED_QTY[kind][rateUnit];
+  return match ? [match] : billCategory(kind).qtyUnits;
+}
+
+export function billUnitKey(label: string): string {
+  const key = label.trim().toLowerCase();
+  if (key === "per egg") return "per_egg";
+  if (key === "per tray") return "per_tray";
+  if (key === "per 100 eggs") return "per_100_eggs";
+  if (key === "box (10 tray)") return "box";
+  if (key === "sq. feet") return "sq_feet";
+  if (key === "brass tally") return "brass";
+  if (key === "per sq.ft") return "per_sqft";
+  if (key === "per bag") return "per_bag";
+  if (key === "per bird") return "per_bird";
+  if (key === "per kg") return "per_kg";
+  if (key === "birds") return "birds";
+  if (key === "bags") return "bags";
+  return key.replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 24);
+}
+
 /**
  * Payable amount for one bill line.
- * For eggs: converts between Per egg / Per tray / Per 100 eggs and Tray / Eggs / Box.
- * Example: ₹5 per egg × 1 tray (100 eggs) = ₹500.
+ * Eggs: rate × eggs in the quantity ÷ eggs covered by the rate.
+ * Litter, culls, and gunny: rate × quantity, and only when the units match.
  */
 export function billPayableAmount(input: {
   kind: BillBookKind;
@@ -84,6 +125,7 @@ export function billPayableAmount(input: {
   const qty = Number(input.quantity);
   const rate = Number(input.rate);
   if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(rate) || rate <= 0) return 0;
+  if (!allowedQtyUnits(input.kind, input.rateUnit).includes(input.qtyUnit)) return 0;
 
   if (input.kind !== "eggs") return qty * rate;
 
@@ -101,6 +143,7 @@ export function billEffectiveUnitPrice(input: {
 }): number {
   const rate = Number(input.rate);
   if (!Number.isFinite(rate) || rate <= 0) return 0;
+  if (!allowedQtyUnits(input.kind, input.rateUnit).includes(input.qtyUnit)) return 0;
   if (input.kind !== "eggs") return rate;
 
   const eggsInQty = EGG_QTY_IN_EGGS[input.qtyUnit] ?? 1;

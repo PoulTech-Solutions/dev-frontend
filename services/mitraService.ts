@@ -50,6 +50,9 @@ export interface RecordBookWeekFooter {
   avg_lay_percent: number;
   hhp_percent: number;
   ecm: number;
+  cumulative_mortality?: number;
+  hhe_percent?: number | null;
+  actual_prod_percent?: number | null;
   std_feed_g: number;
   std_bwt_g: number;
   std_prod_percent: number;
@@ -80,6 +83,11 @@ export interface RecordBookDayRow {
   record_id?: string | null;
   filled: boolean;
   remarks?: string | null;
+  culls_removed?: number | null;
+  good_eggs?: number | null;
+  broken_eggs?: number | null;
+  operations_vaccination?: string | null;
+  medication?: string | null;
 }
 
 export interface RecordBookResponse {
@@ -256,6 +264,9 @@ export interface BillingSaleCreateRequest {
   place_of_supply_state?: string | null;
   gst_rate_pct?: number | null;
   tax_inclusive?: boolean;
+  bill_kind?: "eggs" | "litter" | "culls" | "gunny" | null;
+  rate_unit?: string | null;
+  seller_gstin?: string | null;
 }
 
 export interface ExpenseItem {

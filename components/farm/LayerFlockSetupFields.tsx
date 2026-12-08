@@ -1,12 +1,12 @@
-import { Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { DateField } from "../ui/DateField";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
 import {
   EMPTY_LAYER_FLOCK_FORM,
+  FLOCK_MILESTONE_OPTIONS,
   type FlockMilestoneKey,
   type LayerFlockFormState,
-  setExclusiveMilestone,
 } from "../../utils/layerFlockSetup";
 
 type Props = {
@@ -15,23 +15,12 @@ type Props = {
   fieldStyle: object;
 };
 
-const DATE_FIELDS: { key: FlockMilestoneKey; labelKey: string }[] = [
-  { key: "hatch_date", labelKey: "Hatch date" },
-  { key: "grower_purchase_date", labelKey: "GPD (grower purchasing date)" },
-  { key: "pullet_purchase_date", labelKey: "PPD (pullet purchase date)" },
-  { key: "hen_housed_date", labelKey: "HHD (hen housed date)" },
-];
-
 export function LayerFlockSetupFields({ value, onChange, fieldStyle }: Props) {
-  const { colors } = useAppTheme();
+  const { colors, isDark } = useAppTheme();
   const { t } = useLanguage();
 
-  const onMilestoneChange = (key: FlockMilestoneKey, iso: string) => {
-    if (!iso) {
-      onChange({ ...value, [key]: "" });
-      return;
-    }
-    onChange(setExclusiveMilestone(value, key, iso));
+  const selectMilestone = (key: FlockMilestoneKey) => {
+    onChange({ ...value, milestone: key });
   };
 
   return (
@@ -40,7 +29,7 @@ export function LayerFlockSetupFields({ value, onChange, fieldStyle }: Props) {
         {t("Shed flock setup")}
       </Text>
       <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-        {t("Enter number of birds and exactly one date (hatch, GPD, PPD, or HHD).")}
+        {t("Enter number of birds, one date, and which date it is.")}
       </Text>
       <TextInput
         keyboardType="number-pad"
@@ -50,15 +39,51 @@ export function LayerFlockSetupFields({ value, onChange, fieldStyle }: Props) {
         style={fieldStyle}
         value={value.birds}
       />
-      {DATE_FIELDS.map(({ key, labelKey }) => (
-        <DateField
-          key={key}
-          hint={t("Filling this clears the other dates")}
-          label={t(labelKey)}
-          onChangeIso={(iso) => onMilestoneChange(key, iso)}
-          value={value[key]}
-        />
-      ))}
+      <Text style={{ color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 11, textTransform: "uppercase" }}>
+        {t("Date type")}
+        <Text style={{ color: "#B91C1C" }}> *</Text>
+      </Text>
+      <ScrollView
+        horizontal
+        keyboardShouldPersistTaps="handled"
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8, paddingVertical: 2 }}
+      >
+        {FLOCK_MILESTONE_OPTIONS.map((opt) => {
+          const active = value.milestone === opt.key;
+          return (
+            <Pressable
+              key={opt.key}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => selectMilestone(opt.key)}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                borderRadius: 12,
+                borderWidth: 2,
+                borderColor: active ? "#15803D" : colors.line,
+                backgroundColor: active ? (isDark ? "#14532D" : "#DCFCE7") : colors.cardSoft,
+              }}
+            >
+              <Text
+                style={{
+                  color: active ? "#14532D" : colors.ink,
+                  fontFamily: active ? "Poppins_700Bold" : "Poppins_500Medium",
+                  fontSize: 12,
+                }}
+              >
+                {t(opt.labelKey)}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <DateField
+        label={t("Date (DD/MM/YYYY)")}
+        onChangeIso={(iso) => onChange({ ...value, date: iso })}
+        value={value.date}
+      />
     </View>
   );
 }

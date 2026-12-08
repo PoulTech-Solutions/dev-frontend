@@ -4,28 +4,25 @@ export type FlockMilestoneKey = "hatch_date" | "grower_purchase_date" | "pullet_
 
 export type LayerFlockFormState = {
   birds: string;
-  hatch_date: string;
-  grower_purchase_date: string;
-  pullet_purchase_date: string;
-  hen_housed_date: string;
+  milestone: "" | FlockMilestoneKey;
+  /** ISO YYYY-MM-DD. The field displays DD/MM/YYYY. */
+  date: string;
 };
 
 export const EMPTY_LAYER_FLOCK_FORM: LayerFlockFormState = {
   birds: "",
-  hatch_date: "",
-  grower_purchase_date: "",
-  pullet_purchase_date: "",
-  hen_housed_date: "",
+  milestone: "",
+  date: "",
 };
 
-const MILESTONE_KEYS: FlockMilestoneKey[] = [
-  "hatch_date",
-  "grower_purchase_date",
-  "pullet_purchase_date",
-  "hen_housed_date",
+export const FLOCK_MILESTONE_OPTIONS: { key: FlockMilestoneKey; labelKey: string }[] = [
+  { key: "hatch_date", labelKey: "Hatch date" },
+  { key: "grower_purchase_date", labelKey: "GPD (grower purchasing date)" },
+  { key: "pullet_purchase_date", labelKey: "PPD (pullet purchase date)" },
+  { key: "hen_housed_date", labelKey: "HHD (hen housed date)" },
 ];
 
-export const RECORD_BOOK_START_AGE: Record<Exclude<FlockMilestoneKey, never>, number> = {
+export const RECORD_BOOK_START_AGE: Record<FlockMilestoneKey, number> = {
   hatch_date: 1,
   grower_purchase_date: 85,
   pullet_purchase_date: 106,
@@ -33,19 +30,7 @@ export const RECORD_BOOK_START_AGE: Record<Exclude<FlockMilestoneKey, never>, nu
 };
 
 export function activeMilestoneKey(form: LayerFlockFormState): FlockMilestoneKey | null {
-  const filled = MILESTONE_KEYS.filter((k) => form[k].trim().length > 0);
-  if (filled.length !== 1) return null;
-  return filled[0]!;
-}
-
-export function setExclusiveMilestone(
-  form: LayerFlockFormState,
-  key: FlockMilestoneKey,
-  iso: string,
-): LayerFlockFormState {
-  const next = { ...EMPTY_LAYER_FLOCK_FORM, birds: form.birds };
-  next[key] = iso;
-  return next;
+  return form.milestone || null;
 }
 
 export function validateLayerFlockForm(form: LayerFlockFormState): string | null {
@@ -53,16 +38,11 @@ export function validateLayerFlockForm(form: LayerFlockFormState): string | null
   if (!Number.isFinite(birds) || birds < 1) {
     return "Enter number of birds (at least 1).";
   }
-  const filled = MILESTONE_KEYS.filter((k) => form[k].trim().length > 0);
-  if (filled.length === 0) {
-    return "Enter exactly one date: hatch, GPD, PPD, or HHD.";
+  if (!form.milestone) {
+    return "Select one date type: hatch, GPD, PPD, or HHD.";
   }
-  if (filled.length > 1) {
-    return "Only one date is allowed — clear the others or pick a single field.";
-  }
-  const iso = form[filled[0]!]!.trim();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
-    return "Enter a full date like 2026/11/20.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(form.date.trim())) {
+    return "Enter a full date like 20/11/2026.";
   }
   return null;
 }
@@ -76,10 +56,10 @@ export function layerFlockPayloadFromForm(form: LayerFlockFormState): {
 } {
   const birds_placed = Number.parseInt(form.birds.trim(), 10);
   const key = activeMilestoneKey(form);
-  if (!key) {
+  if (!key || !form.date.trim()) {
     throw new Error("invalid flock form");
   }
-  const value = form[key].trim();
+  const value = form.date.trim();
   return {
     birds_placed,
     ...(key === "hatch_date" ? { hatch_date: value } : {}),

@@ -56,6 +56,11 @@ function placeFromUnit(unit: FarmUnit): string {
   return [unit.village_city, unit.district, unit.state].filter(Boolean).join(", ") || unit.district;
 }
 
+function textField(raw: unknown): string | undefined {
+  return typeof raw === "string" && raw.trim() ? raw.trim() : undefined;
+}
+
+/** Older rows packed ops/med into remarks. New rows store each field on its own key. */
 function parseRemarks(raw: unknown): {
   operationsVaccination?: string;
   medication?: string;
@@ -83,18 +88,6 @@ function parseRemarks(raw: unknown): {
   };
 }
 
-function encodeRemarks(input: {
-  operationsVaccination?: string;
-  medication?: string;
-  remark?: string;
-}): string | undefined {
-  const parts: string[] = [];
-  if (input.operationsVaccination?.trim()) parts.push(`${OPS_PREFIX} ${input.operationsVaccination.trim()}`);
-  if (input.medication?.trim()) parts.push(`${MED_PREFIX} ${input.medication.trim()}`);
-  if (input.remark?.trim()) parts.push(input.remark.trim());
-  return parts.length ? parts.join("\n") : undefined;
-}
-
 function num(value: unknown, fallback = 0): number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : fallback;
@@ -118,7 +111,18 @@ export function mitraRecordToShedDaily(
   const eggNumbers = data.egg_numbers != null ? num(data.egg_numbers) : undefined;
   const dayNumber = data.age_days != null ? num(data.age_days, 1) : dayNumberFromHatch(hatchDate || record.record_date, record.record_date);
   const phase = resolvePhase(Math.max(1, dayNumber));
-  const parsed = parseRemarks(data.remarks);
+  const packed = parseRemarks(data.remarks);
+  const operationsVaccination = textField(data.operations_vaccination) ?? packed.operationsVaccination;
+  const medication = textField(data.medication) ?? packed.medication;
+  const remark =
+    textField(data.operations_vaccination) || textField(data.medication)
+      ? textField(data.remarks)
+      : packed.remark;
+  const typeData = readTypeFieldsFromMitraData(data, profile);
+  if (typeData.good_eggs == null && eggNumbers != null && profile === "layer_like") {
+    const broken = Number(typeData.broken_eggs ?? 0) || 0;
+    typeData.good_eggs = Math.max(0, eggNumbers - broken);
+  }
 
   return {
     id: record.id,
@@ -140,10 +144,10 @@ export function mitraRecordToShedDaily(
         : eggNumbers != null
           ? calcLayPercent(eggNumbers, opening)
           : undefined,
-    operationsVaccination: parsed.operationsVaccination,
-    medication: parsed.medication,
-    remark: parsed.remark,
-    typeData: readTypeFieldsFromMitraData(data, profile),
+    operationsVaccination,
+    medication,
+    remark,
+    typeData,
   };
 }
 
@@ -166,12 +170,9 @@ export function shedDailyToMitraPayload(
     if (record.eggTrays != null) payload.egg_trays = record.eggTrays;
     if (record.layPercent != null) payload.lay_percent = record.layPercent;
   }
-  const remarks = encodeRemarks({
-    operationsVaccination: record.operationsVaccination,
-    medication: record.medication,
-    remark: record.remark,
-  });
-  if (remarks) payload.remarks = remarks;
+  if (record.operationsVaccination?.trim()) payload.operations_vaccination = record.operationsVaccination.trim();
+  if (record.medication?.trim()) payload.medication = record.medication.trim();
+  if (record.remark?.trim()) payload.remarks = record.remark.trim();
   return mergeTypeFieldsIntoMitraPayload(payload, record.typeData, profile);
 }
 

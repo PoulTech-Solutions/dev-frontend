@@ -1,13 +1,14 @@
 import { Ionicons } from "@expo/vector-icons";
 import { ImageBackground } from "expo-image";
 import { useFocusEffect, useRouter, type Href } from "expo-router";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, RefreshControl, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { AdminDashboard } from "../../components/admin/AdminDashboard";
 import { FarmMitraModulesGrid } from "../../components/mitra/FarmMitraModulesGrid";
 import { ApiConfigBanner } from "../../components/market/ApiConfigBanner";
 import { MarketHubNote } from "../../components/market/MarketHubPicker";
+import { MarketLocationOnboardingModal } from "../../components/market/MarketLocationOnboardingModal";
 import { RateDetailModal, type RateCardId } from "../../components/market/RateDetailModal";
 import { PictureSymbol, type PictureName } from "../../components/ui/PictureSymbol";
 import { RateTicker } from "../../components/ui/RateTicker";
@@ -28,6 +29,10 @@ import { useRawMaterialRateStore } from "../../store/useRawMaterialRateStore";
 import { DEMO_PRODUCTS } from "../../utils/demoData";
 import { firstName } from "../../utils/displayName";
 import { RAW_MATERIAL_GROUPS } from "../../utils/rawMaterials";
+import {
+  dismissLocationOnboarding,
+  isLocationOnboardingDismissed,
+} from "../../utils/locationOnboarding";
 import { useLanguage } from "../../utils/i18n";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { formatApiUserMessage, getApiErrorCode } from "../../utils/apiErrors";
@@ -139,6 +144,7 @@ export default function DashboardScreen() {
   const demoMode = useMarketDemoMode();
   const marketQuery = useMarketDashboard(null, true, { refetchInterval: 5 * 60_000 });
   const [rateDetail, setRateDetail] = useState<RateDetail | null>(null);
+  const [locationOnboardingOpen, setLocationOnboardingOpen] = useState(false);
   const pagePadding = width < 480 ? 12 : 18;
   const rateColumns = width >= 980 ? 3 : 1;
   const materialsBeside = width >= 860;
@@ -158,6 +164,20 @@ export default function DashboardScreen() {
   const needsMarketLocation = !demoMode && marketErrorCode === "profile_location_required";
   const hasProfileLocation = Boolean(user?.pincode?.trim());
   const marketLoading = !demoMode && marketQuery.isLoading;
+
+  useEffect(() => {
+    if (demoMode || !user?.id || user.role === "admin" || hasProfileLocation) {
+      setLocationOnboardingOpen(false);
+      return;
+    }
+    let active = true;
+    void isLocationOnboardingDismissed(user.id).then((dismissed) => {
+      if (active && !dismissed) setLocationOnboardingOpen(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [demoMode, hasProfileLocation, user?.id, user?.role]);
   const marketSyncMissing = !demoMode && marketErrorCode === "market_data_unavailable";
 
   const rates = useMemo((): AdminDemoRate[] => {
@@ -868,6 +888,14 @@ export default function DashboardScreen() {
           visible
         />
       ) : null}
+      <MarketLocationOnboardingModal
+        onClose={() => setLocationOnboardingOpen(false)}
+        onLater={() => {
+          if (user?.id) void dismissLocationOnboarding(user.id);
+        }}
+        onSaved={() => setLocationOnboardingOpen(false)}
+        visible={locationOnboardingOpen}
+      />
     </SafeAreaView>
   );
 }

@@ -43,3 +43,24 @@ export async function shareInvoicePdf(invoice: InvoiceRecord): Promise<void> {
     dialogTitle: `Invoice ${invoice.invoiceNumber}`,
   });
 }
+
+function invoiceShareText(invoice: InvoiceRecord): string {
+  return `Invoice ${invoice.invoiceNumber}\n${invoice.customerName}\n${invoice.invoiceDate}\nTotal ₹${invoice.total.toFixed(2)}\n${invoice.businessName || invoice.sellerName}`;
+}
+
+export async function shareInvoiceOnWhatsApp(invoice: InvoiceRecord): Promise<void> {
+  const message = invoiceShareText(invoice);
+  const url = `whatsapp://send?text=${encodeURIComponent(message)}`;
+  const canOpen = await Linking.canOpenURL(url);
+  if (!canOpen) throw new Error("WhatsApp is not available on this device.");
+  await Linking.openURL(url);
+  if (invoice.pdfUri && (await Sharing.isAvailableAsync())) {
+    await Sharing.shareAsync(invoice.pdfUri, { mimeType: "application/pdf", dialogTitle: "Invoice PDF" });
+  }
+}
+
+export async function shareInvoiceByEmail(invoice: InvoiceRecord): Promise<void> {
+  const message = invoiceShareText(invoice);
+  const url = `mailto:?subject=${encodeURIComponent(`Invoice ${invoice.invoiceNumber}`)}&body=${encodeURIComponent(message)}`;
+  await Linking.openURL(url);
+}

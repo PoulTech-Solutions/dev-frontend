@@ -14,14 +14,14 @@ type DateFieldProps = {
 };
 
 /**
- * Easy date entry: type `20261120` or `2026` and `/` is inserted automatically → `2026/11/20`.
+ * Easy date entry: type `20112026` and `/` is inserted → `20/11/2026`. Stored value stays YYYY-MM-DD.
  */
 export function DateField({
   label,
   value,
   onChangeIso,
-  placeholder = "2026/11/20",
-  hint = "Type year / month / day — slashes are added for you",
+  placeholder = "20/11/2026",
+  hint = "Type day / month / year — slashes are added for you",
 }: DateFieldProps) {
   const { colors } = useAppTheme();
   const [text, setText] = useState(() => isoToSlashDate(value));

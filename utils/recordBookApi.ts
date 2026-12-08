@@ -60,7 +60,17 @@ export function mapRecordBookDays(days: RecordBookResponse["days"]): ShedDailyRe
         period === "laying"
           ? row.lay_percent ?? (eggNumbers != null ? calcLayPercent(eggNumbers, flockSize) : undefined)
           : undefined,
+      operationsVaccination: row.filled ? row.operations_vaccination ?? undefined : undefined,
+      medication: row.filled ? row.medication ?? undefined : undefined,
       remark: row.filled ? row.remarks ?? undefined : undefined,
+      filled: row.filled,
+      typeData: row.filled
+        ? {
+            ...(row.culls_removed != null ? { culls_removed: row.culls_removed } : {}),
+            ...(row.good_eggs != null ? { good_eggs: row.good_eggs } : {}),
+            ...(row.broken_eggs != null ? { broken_eggs: row.broken_eggs } : {}),
+          }
+        : undefined,
     };
   });
 }
@@ -110,5 +120,15 @@ export function weekFooterSummaryLine(
   const week = rb.weeks.find((item) => item.week_no === weekNo);
   if (!week) return null;
   const f = week.footer;
-  return `${week.label} · flock ${f.ending_flock} · mort ${f.total_mortality} · feed ${f.total_feed_kg} kg · ECM ${f.ecm} · HHP ${f.hhp_percent}% · std feed ${f.std_feed_g}g · std prod ${f.std_prod_percent}%`;
+  const parts = [
+    `Week ${weekNo}`,
+    `Flock ${f.ending_flock}`,
+    `Mortality ${f.total_mortality}`,
+    `Feed ${f.total_feed_kg}`,
+    `Feed/bird ${f.avg_feed_per_bird_g} g`,
+    `Std feed ${f.std_feed_g} g`,
+  ];
+  if (weekNo === 1) parts.push(`ECM ${Math.round(f.ecm)}`);
+  else parts.push(`Cum mort ${f.cumulative_mortality ?? 0}`);
+  return parts.join(" · ");
 }

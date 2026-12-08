@@ -16,10 +16,19 @@ import { useLanguage } from "../../utils/i18n";
 export function MarketLocationPrompt({
   compact = false,
   startCollapsed = false,
+  mode = "banner",
+  onSaved,
+  onLater,
+  showLaterAction = false,
 }: {
   compact?: boolean;
   /** Profile settings: show summary + Update location until opened */
   startCollapsed?: boolean;
+  /** Plain: no amber card (e.g. inside first-login modal). */
+  mode?: "banner" | "plain";
+  onSaved?: () => void;
+  onLater?: () => void;
+  showLaterAction?: boolean;
 }) {
   const { t } = useLanguage();
   const { colors } = useAppTheme();
@@ -28,7 +37,7 @@ export function MarketLocationPrompt({
   const user = useAuthStore((s) => s.user);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
-  const [editing, setEditing] = useState(!startCollapsed);
+  const [editing, setEditing] = useState(mode === "plain" ? true : !startCollapsed);
   const [pin, setPin] = useState(user?.pincode ?? "");
   const [district, setDistrict] = useState(user?.district ?? "");
   const [stateName, setStateName] = useState(user?.state ?? "");
@@ -51,6 +60,7 @@ export function MarketLocationPrompt({
     });
     await setUser({ ...updated, photoUri: user?.photoUri, role: user?.role ?? updated.role });
     await queryClient.invalidateQueries({ queryKey: ["market"] });
+    onSaved?.();
     setPin(geo.pincode);
     setDistrict(geo.district);
     setStateName(geo.state);
@@ -123,26 +133,18 @@ export function MarketLocationPrompt({
   };
 
   const summary = [pin, tehsil, district, stateName].filter((part) => part?.trim()).join(" · ");
+  const plain = mode === "plain";
 
-  return (
-    <View
-      style={{
-        marginBottom: compact ? 0 : 12,
-        borderRadius: 12,
-        borderWidth: 1,
-        borderColor: "#FCD34D",
-        backgroundColor: "#FFFBEB",
-        paddingHorizontal: 12,
-        paddingVertical: compact ? 10 : 12,
-        gap: 10,
-      }}
-    >
-      <Text style={{ color: "#92400E", fontFamily: "Poppins_400Regular", fontSize: 12, lineHeight: 18 }}>
-        {t("Rates follow your profile pincode. Nearest NECC hub is chosen when your city is not on the sheet.")}
-        {!pin.trim() ? ` ${t("Showing")} Pune.` : ""}
-      </Text>
+  const body = (
+    <>
+      {!plain ? (
+        <Text style={{ color: "#92400E", fontFamily: "Poppins_400Regular", fontSize: 12, lineHeight: 18 }}>
+          {t("Rates follow your profile pincode. Nearest NECC hub is chosen when your city is not on the sheet.")}
+          {!pin.trim() ? ` ${t("Showing")} Pune.` : ""}
+        </Text>
+      ) : null}
 
-      {!editing ? (
+      {!editing && !plain ? (
         <View style={{ gap: 10 }}>
           <Text style={{ color: "#78350F", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
             {summary || t("No location saved yet")}
@@ -191,7 +193,7 @@ export function MarketLocationPrompt({
                 <Text style={{ color: "#fff", fontFamily: "Poppins_700Bold", fontSize: 11 }}>{t("Use my location")}</Text>
               </Pressable>
             ) : null}
-            {startCollapsed ? (
+            {startCollapsed && !plain ? (
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setEditing(false)}
@@ -204,6 +206,21 @@ export function MarketLocationPrompt({
                 }}
               >
                 <Text style={{ color: "#92400E", fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>{t("Cancel")}</Text>
+              </Pressable>
+            ) : null}
+            {showLaterAction && onLater ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={onLater}
+                style={{
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  paddingHorizontal: 12,
+                  paddingVertical: 8,
+                }}
+              >
+                <Text style={{ color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>{t("Later")}</Text>
               </Pressable>
             ) : null}
           </View>
@@ -243,6 +260,27 @@ export function MarketLocationPrompt({
           variant={/saved|Loading rates/i.test(note) ? "success" : /Enter |Type |Sign in/i.test(note) ? "info" : "error"}
         />
       ) : null}
+    </>
+  );
+
+  if (plain) {
+    return <View style={{ gap: 10 }}>{body}</View>;
+  }
+
+  return (
+    <View
+      style={{
+        marginBottom: compact ? 0 : 12,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: "#FCD34D",
+        backgroundColor: "#FFFBEB",
+        paddingHorizontal: 12,
+        paddingVertical: compact ? 10 : 12,
+        gap: 10,
+      }}
+    >
+      {body}
     </View>
   );
 }

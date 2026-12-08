@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
@@ -43,7 +44,7 @@ import {
   recordBookSubtitleKey,
   withAddFarmTypeAvailability,
 } from "../../../utils/mitraFarmTypes";
-import { layerFlockPayloadFromForm, validateLayerFlockForm, type LayerFlockFormState } from "../../../utils/layerFlockSetup";
+import { layerFlockPayloadFromForm, type LayerFlockFormState } from "../../../utils/layerFlockSetup";
 import { canDeleteMitra, canWriteMitra } from "../../../utils/permissions";
 
 export default function FarmRecordsScreen() {
@@ -70,6 +71,11 @@ export default function FarmRecordsScreen() {
   const purgeUnit = usePurgeMitraUnit();
   const restoreFarmProfile = useRestoreMitraFarm();
   const purgeFarmProfileMutation = usePurgeMitraFarm();
+  const queryClient = useQueryClient();
+  const refreshBillingFarms = () => {
+    void queryClient.invalidateQueries({ queryKey: ["mitra", "farms"] });
+    void queryClient.invalidateQueries({ queryKey: ["mitra", "units"] });
+  };
   const [farms, setFarms] = useState<SavedFarm[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [farmOpen, setFarmOpen] = useState(false);
@@ -184,7 +190,11 @@ export default function FarmRecordsScreen() {
   };
 
   const createFarm = async () => {
-    if (!userId || !farmName.trim()) return;
+    if (!userId) return;
+    if (!farmName.trim()) {
+      setError(`${t("Fill the required fields")}: ${t("Farm name")}.`);
+      return;
+    }
     if (liveApi && !canWrite) {
       setError(
         mitraPurchased === false
@@ -202,20 +212,20 @@ export default function FarmRecordsScreen() {
           setSaving(false);
           return;
         }
-        if (!contactPhone.trim() || !stateName.trim() || !district.trim()) {
-          setError(t("Phone, state, and district are required."));
-          setSaving(false);
-          return;
-        }
         const pin = pincode.trim();
-        if ((stateName.trim() || district.trim() || tehsil.trim()) && pin && !/^[1-9][0-9]{5}$/.test(pin)) {
-          setError(t("Pick a 6-digit pincode from the list."));
-          setSaving(false);
-          return;
-        }
-        const flockError = validateLayerFlockForm(flockForm);
-        if (flockError) {
-          setError(t(flockError));
+        const phoneDigits = contactPhone.replace(/\D/g, "");
+        const birds = Number.parseInt(flockForm.birds.trim(), 10);
+        const missing: string[] = [];
+        if (!flockForm.birds.trim() || !Number.isFinite(birds) || birds < 1) missing.push(t("Number of birds"));
+        if (!flockForm.milestone) missing.push(t("Date type"));
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(flockForm.date.trim())) missing.push(t("Date"));
+        if (!phoneDigits) missing.push(t("Contact phone"));
+        else if (phoneDigits.length < 10) missing.push(t("Contact phone (10 digits)"));
+        if (!stateName.trim()) missing.push(t("State"));
+        if (!district.trim()) missing.push(t("District"));
+        if (pin && !/^[1-9][0-9]{5}$/.test(pin)) missing.push(t("Pincode (6 digits)"));
+        if (missing.length) {
+          setError(`${t("Fill the required fields")}: ${missing.join(", ")}.`);
           setSaving(false);
           return;
         }
@@ -289,7 +299,7 @@ export default function FarmRecordsScreen() {
     if (!liveApi || !canDelete) return;
     const ok = await confirmDestructive({
       title: t("Move shed to trash?"),
-      message: `${farmNameLabel} · ${shedName}\n\n${t("Record book and shed data move to Trash. Restore within 30 days.")}`,
+      message: `${farmNameLabel} · ${shedName}\n\n${t("Bills already saved for this shed stay with it. You cannot add a new bill while it is in Trash. Restore within 30 days and those bills come back.")}`,
       confirmLabel: t("Move to trash"),
     });
     if (!ok) return;
@@ -319,7 +329,7 @@ export default function FarmRecordsScreen() {
     if (!canDelete) return;
     const ok = await confirmPermanentDelete({
       title: t("Delete shed forever?"),
-      message: `${label}\n\n${t("This cannot be undone.")}`,
+      message: `${label}\n\n${t("This removes the shed and the bills saved for it. This cannot be undone.")}`,
       confirmLabel: t("Delete forever"),
     });
     if (!ok) return;
@@ -369,9 +379,13 @@ export default function FarmRecordsScreen() {
         setNote("Farm Mitra needs owner access to add sheds.");
         return;
       }
-      const flockError = validateLayerFlockForm(flockForm);
-      if (flockError) {
-        setError(t(flockError));
+      const shedBirds = Number.parseInt(flockForm.birds.trim(), 10);
+      const shedMissing: string[] = [];
+      if (!flockForm.birds.trim() || !Number.isFinite(shedBirds) || shedBirds < 1) shedMissing.push(t("Number of birds"));
+      if (!flockForm.milestone) shedMissing.push(t("Date type"));
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(flockForm.date.trim())) shedMissing.push(t("Date"));
+      if (shedMissing.length) {
+        setError(`${t("Fill the required fields")}: ${shedMissing.join(", ")}.`);
         return;
       }
       setSaving(true);

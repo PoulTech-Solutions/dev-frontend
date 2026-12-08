@@ -20,6 +20,7 @@ import {
   listFarmUnits,
   listGstRateSlabs,
   listHatcheryBatches,
+  listMitraFarms,
   listTrashedFarmUnits,
   listTrashedFarms,
   purgeFarmUnit,
@@ -74,6 +75,16 @@ export function useMitraUnits(enabled = true) {
   });
 }
 
+export function useMitraFarms(enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled);
+  return useQuery({
+    queryKey: ["mitra", "farms"],
+    queryFn: listMitraFarms,
+    enabled: live,
+    staleTime: 30_000,
+  });
+}
+
 export function useMitraTrashedUnits(enabled = true) {
   const live = useLiveMarketApiEnabled(enabled);
   return useQuery({
@@ -100,6 +111,7 @@ export function useCreateMitraUnit() {
     mutationFn: (body: FarmUnitCreateRequest) => createFarmUnit(body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
@@ -112,6 +124,7 @@ export function useUpdateMitraUnit() {
       updateFarmUnit(unitId, body),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
   });
@@ -123,6 +136,7 @@ export function useDeleteMitraUnit() {
     mutationFn: (unitId: string) => deleteFarmUnit(unitId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
@@ -134,6 +148,7 @@ export function useRestoreMitraFarm() {
   return useMutation({
     mutationFn: (farmId: string) => restoreMitraFarm(farmId),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "farms", "trash"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
@@ -145,6 +160,7 @@ export function usePurgeMitraFarm() {
   return useMutation({
     mutationFn: (farmId: string) => purgeMitraFarm(farmId),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "farms", "trash"] });
     },
   });
@@ -156,6 +172,7 @@ export function useRestoreMitraUnit() {
     mutationFn: (unitId: string) => restoreFarmUnit(unitId),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
     },
@@ -167,6 +184,8 @@ export function usePurgeMitraUnit() {
   return useMutation({
     mutationFn: (unitId: string) => purgeFarmUnit(unitId),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "units"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farms"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "units", "trash"] });
     },
   });

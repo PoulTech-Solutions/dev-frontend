@@ -1,13 +1,12 @@
 import { sortRecords } from "./farmRecordCalc";
 import { LAYER_PHASES, resolvePhase } from "./farmRecordPhases";
+import { profileDisplayCell } from "./mitraDailyProfiles";
 import {
   columnsForSheet,
-  displayCell,
   formatMetaCell,
   phaseBannerTitle,
   phaseMetaItems,
   weekFromDayNumber,
-  type SheetColKey,
 } from "./farmRecordSheet";
 import type { ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
 
@@ -27,7 +26,7 @@ function metaTitleRow(items: { label: string; value: string }[]): string {
   return `<table class="meta-table"><tr>${cells}</tr></table>`;
 }
 
-function phaseTable(phaseId: string, records: ShedDailyRecord[], sheet: "growing" | "laying"): string {
+function phaseTable(records: ShedDailyRecord[], sheet: "growing" | "laying", henHoused: number): string {
   const cols = columnsForSheet(sheet);
   const headers = cols.map((col) => `<th>${escapeHtml(col.label)}</th>`).join("");
   const body =
@@ -37,7 +36,7 @@ function phaseTable(phaseId: string, records: ShedDailyRecord[], sheet: "growing
         const cells = cols
           .map((col) => {
             const align = col.align === "left" ? "left" : col.align;
-            return `<td class="c-${align}">${escapeHtml(displayCell(record, col.key as SheetColKey))}</td>`;
+            return `<td class="c-${align}">${escapeHtml(profileDisplayCell(record, col.key, henHoused))}</td>`;
           })
           .join("");
         return `<tr class="${rowClass}">${cells}</tr>`;
@@ -66,7 +65,7 @@ export function createFarmRecordHtml(input: {
 
     const banner = escapeHtml(phaseBannerTitle(phase));
     const meta = phaseMetaItems(phase, input.book, phaseRecords);
-    const table = phaseTable(phase.id, phaseRecords, phase.sheet);
+    const table = phaseTable(phaseRecords, phase.sheet, input.book.henHoused);
 
     return `<section class="phase">
       <div class="banner">

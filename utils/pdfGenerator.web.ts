@@ -97,18 +97,36 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
   pdf.setTextColor(23, 32, 51);
   pdf.setFontSize(11);
   pdf.text(businessName, left, 72);
-  if (showOwnerUnderBrand) {
-    pdf.setTextColor(100, 116, 139);
-    pdf.setFont("helvetica", "normal");
-    pdf.setFontSize(8);
-    pdf.text(ownerName, left, 77);
-  }
-  pdf.setTextColor(23, 32, 51);
   pdf.setFont("helvetica", "bold");
-  pdf.setFontSize(11);
   pdf.text(data.customerName, pageWidth / 2, 72);
-
-  const tableTop = 88;
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  pdf.setTextColor(100, 116, 139);
+  let toY = 77;
+  if (data.partyAddress) {
+    const partyLines = pdf.splitTextToSize(data.partyAddress, 80) as string[];
+    pdf.text(partyLines, pageWidth / 2, toY);
+    toY += partyLines.length * 4;
+  }
+  if (data.partyContact) pdf.text(data.partyContact, pageWidth / 2, toY);
+  let fromY = 77;
+  pdf.setTextColor(100, 116, 139);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(8);
+  if (data.sellerShed) {
+    pdf.text(data.sellerShed, left, fromY);
+    fromY += 4;
+  }
+  if (showOwnerUnderBrand) {
+    pdf.text(ownerName, left, fromY);
+    fromY += 4;
+  }
+  if (data.sellerAddress) {
+    const addressLines = pdf.splitTextToSize(data.sellerAddress, 80) as string[];
+    pdf.text(addressLines, left, fromY);
+    fromY += addressLines.length * 4;
+  }
+  const tableTop = Math.max(96, fromY + 8);
   const columns = [left, left + 10, left + 101, left + 124, left + 155, right];
   pdf.setFillColor(241, 245, 249);
   pdf.rect(left, tableTop, right - left, 10, "F");
@@ -143,15 +161,65 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
   pdf.setTextColor(71, 85, 105);
   pdf.setFontSize(10);
   pdf.text("Subtotal", right - 64, totalTop);
-  pdf.text(money(total), right, totalTop, { align: "right" });
+  pdf.text(money(data.gst?.taxable ?? total), right, totalTop, { align: "right" });
+  let dueY = totalTop + 13;
+  if (data.gst) {
+    const taxRows: Array<[string, number]> = [
+      ["CGST", data.gst.cgst],
+      ["SGST", data.gst.sgst],
+      ["IGST", data.gst.igst],
+    ];
+    taxRows.forEach(([label, value], index) => {
+      const y = totalTop + 6 + index * 5;
+      pdf.text(label, right - 64, y);
+      pdf.text(money(value), right, y, { align: "right" });
+    });
+    dueY = totalTop + 28;
+  }
   pdf.setDrawColor(20, 83, 45);
   pdf.setLineWidth(0.6);
-  pdf.line(right - 78, totalTop + 5, right, totalTop + 5);
+  pdf.line(right - 78, dueY - 6, right, dueY - 6);
   pdf.setTextColor(20, 83, 45);
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(13);
-  pdf.text("TOTAL DUE", right - 64, totalTop + 13);
-  pdf.text(money(total), right, totalTop + 13, { align: "right" });
+  pdf.text("TOTAL DUE", right - 64, dueY);
+  pdf.text(money(data.gst?.grand ?? total), right, dueY, { align: "right" });
+
+  const boxTop = Math.min(dueY + 12, 214);
+  const boxW = (right - left - 8) / 3;
+  const boxes = [
+    {
+      title: "FARM",
+      lines: [businessName, data.sellerShed, ownerName, data.sellerAddress, data.sellerPhone].filter(
+        (line): line is string => Boolean(line),
+      ),
+    },
+    {
+      title: "ACCOUNT DETAILS",
+      lines: [businessName, data.sellerShed, data.sellerAddress, data.sellerPhone, data.gst ? `GSTIN ${data.gst.sellerGstin}` : ""].filter(
+        (line): line is string => Boolean(line),
+      ),
+    },
+    {
+      title: "STAMP AND SIGN",
+      lines: ["", "", ownerName || businessName, "Authorised signatory"],
+    },
+  ];
+  pdf.setDrawColor(20, 83, 45);
+  pdf.setLineWidth(0.4);
+  boxes.forEach((box, index) => {
+    const x = left + index * (boxW + 4);
+    pdf.rect(x, boxTop, boxW, 42);
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(7);
+    pdf.setTextColor(20, 83, 45);
+    pdf.text(box.title, x + 3, boxTop + 5);
+    pdf.setFont("helvetica", "normal");
+    pdf.setTextColor(51, 65, 85);
+    pdf.setFontSize(7);
+    const wrapped = pdf.splitTextToSize(box.lines.join("\n"), boxW - 6) as string[];
+    pdf.text(wrapped.slice(0, 5), x + 3, boxTop + 10);
+  });
 
   pdf.setTextColor(100, 116, 139);
   pdf.setFont("helvetica", "normal");
@@ -207,4 +275,38 @@ export async function shareInvoicePdf(invoice: InvoiceRecord): Promise<void> {
   download.download = `${invoice.invoiceNumber}.pdf`;
   download.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function invoiceShareText(invoice: InvoiceRecord): string {
+  return `Invoice ${invoice.invoiceNumber}\n${invoice.customerName}\n${invoice.invoiceDate}\nTotal ₹${invoice.total.toFixed(2)}\n${invoice.businessName || invoice.sellerName}`;
+}
+
+export async function shareInvoiceOnWhatsApp(invoice: InvoiceRecord): Promise<void> {
+  if (!invoice.pdfUri) throw new Error("The saved invoice PDF could not be found.");
+  const message = invoiceShareText(invoice);
+  const blob = dataUriToBlob(invoice.pdfUri);
+  const file = new File([blob], `${invoice.invoiceNumber}.pdf`, { type: "application/pdf" });
+  if (navigator.share && navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file], title: `Invoice ${invoice.invoiceNumber}`, text: message });
+    return;
+  }
+  const download = document.createElement("a");
+  download.href = URL.createObjectURL(blob);
+  download.download = `${invoice.invoiceNumber}.pdf`;
+  download.click();
+  window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+}
+
+export async function shareInvoiceByEmail(invoice: InvoiceRecord): Promise<void> {
+  const message = invoiceShareText(invoice);
+  const subject = encodeURIComponent(`Invoice ${invoice.invoiceNumber}`);
+  const body = encodeURIComponent(`${message}\n\nThe invoice PDF downloads with this message. Attach it to the email.`);
+  if (invoice.pdfUri) {
+    const blob = dataUriToBlob(invoice.pdfUri);
+    const download = document.createElement("a");
+    download.href = URL.createObjectURL(blob);
+    download.download = `${invoice.invoiceNumber}.pdf`;
+    download.click();
+  }
+  window.location.href = `mailto:?subject=${subject}&body=${body}`;
 }

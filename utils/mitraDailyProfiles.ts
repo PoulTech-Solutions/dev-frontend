@@ -17,10 +17,10 @@ export interface MitraTypeFieldDef {
 }
 
 const LAYER_EXTRA: MitraTypeFieldDef[] = [
-  { key: "culls_removed", label: "Culls removed", kind: "int" },
-  { key: "broken_eggs", label: "Broken eggs", kind: "int", layerLayingOnly: true },
+  { key: "culls_removed", label: "Culls", kind: "int" },
+  { key: "good_eggs", label: "Good eggs", kind: "int", layerLayingOnly: true },
+  { key: "broken_eggs", label: "Breakage", kind: "int", layerLayingOnly: true },
   { key: "egg_weight_g", label: "Egg weight (g)", kind: "decimal", layerLayingOnly: true },
-  { key: "production_pct", label: "Production %", kind: "decimal", layerLayingOnly: true },
 ];
 
 const BROILER_EXTRA: MitraTypeFieldDef[] = [
@@ -145,17 +145,7 @@ function layerGrowingColumns(): SheetColumn[] {
 }
 
 function layerLayingColumns(): SheetColumn[] {
-  const traysIdx = LAYING_COLUMNS.findIndex((c) => c.key === "trays");
-  const cols = [...LAYING_COLUMNS];
-  const insertAt = traysIdx >= 0 ? traysIdx : 4;
-  cols.splice(insertAt, 0, { key: "type:culls_removed", label: "Culls", width: 56, align: "right" });
-  cols.splice(cols.findIndex((c) => c.key === "pct") + 1, 0, {
-    key: "type:broken_eggs",
-    label: "Broken",
-    width: 56,
-    align: "right",
-  });
-  return cols;
+  return [...LAYING_COLUMNS];
 }
 
 function pulletGridColumns(): SheetColumn[] {
@@ -234,7 +224,29 @@ export function mergeTypeFieldsIntoMitraPayload(
   return payload;
 }
 
-export function profileDisplayCell(record: ShedDailyRecord, colKey: string): string {
+export function profileDisplayCell(record: ShedDailyRecord, colKey: string, henHoused = 0): string {
+  if (record.filled === false && colKey !== "date" && colKey !== "day" && colKey !== "flock") return "—";
+  if (colKey === "hhe") {
+    const good = Number(record.typeData?.good_eggs ?? 0) || 0;
+    const broken = Number(record.typeData?.broken_eggs ?? 0) || 0;
+    const eggs = good + broken || record.eggNumbers || 0;
+    if (!henHoused || eggs <= 0) return "—";
+    return formatNumber((eggs / henHoused) * 100, 2);
+  }
+  if (colKey === "trays") {
+    const good = Number(record.typeData?.good_eggs ?? NaN);
+    if (Number.isFinite(good)) {
+      const broken = Number(record.typeData?.broken_eggs ?? 0) || 0;
+      return formatNumber((good + broken) / 30, 2);
+    }
+  }
+  if (colKey === "pct") {
+    const good = Number(record.typeData?.good_eggs ?? NaN);
+    if (Number.isFinite(good) && record.flockSize > 0) {
+      const broken = Number(record.typeData?.broken_eggs ?? 0) || 0;
+      return formatNumber(((good + broken) / record.flockSize) * 100, 2);
+    }
+  }
   if (colKey.startsWith("type:")) {
     const apiKey = colKey.slice(5);
     const raw = record.typeData?.[apiKey];

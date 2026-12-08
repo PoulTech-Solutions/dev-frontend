@@ -17,6 +17,8 @@ export interface ShedDailyRecord {
   remark?: string;
   /** Farm-type fields aligned with Mitra daily `data` schema (culls, lift, breeder, …). */
   typeData?: Record<string, number | string>;
+  /** False on scaffold days the user has not saved. */
+  filled?: boolean;
 }
 
 export interface LocalHatcheryBatch {
