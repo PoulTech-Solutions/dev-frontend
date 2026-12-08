@@ -7,19 +7,25 @@ export interface InvoiceItem {
 export interface InvoiceData {
   invoiceNumber: string;
   customerName: string;
-  /** Owner / contact person name (shown under the farm brand when different). */
+  /** Owner / contact person name (Bill From + signatory). */
   sellerName: string;
   sellerPhone?: string;
   sellerEmail?: string;
-  /** Farm name on the invoice header and Bill From. */
+  /** Farm name on the invoice header. */
   businessName?: string;
   /** Shed name on this bill. */
   sellerShed?: string;
-  /** Farm or shed address shown in the account block. */
+  /** Farm or shed address shown under the farm header. */
   sellerAddress?: string;
   /** Customer address and phone printed on the bill. */
   partyAddress?: string;
   partyContact?: string;
+  /** Bank account block on the invoice (plain text, no boxes). */
+  accountHolder?: string;
+  bankName?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  upi?: string;
   invoiceDate: string;
   items: InvoiceItem[];
   /** Present only when this invoice includes GST. */

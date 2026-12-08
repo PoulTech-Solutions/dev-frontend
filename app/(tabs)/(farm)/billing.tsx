@@ -1,9 +1,11 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
+import { useQueries } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { BillBookOverlaySelect } from "../../../components/mitra/BillBookOverlaySelect";
 import { Button } from "../../../components/ui/Button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
@@ -25,7 +27,9 @@ import {
   saveInvoice,
   type InvoiceRecord,
 } from "../../../services/invoiceStorage";
+import { listBillingSales, type BillingSale } from "../../../services/mitraService";
 import { formatMitraUserMessage, getApiErrorMessage } from "../../../utils/apiErrors";
+import { encodeInvoiceRemarks, parseInvoiceRemarks } from "../../../utils/invoiceBankRemarks";
 import { canReadMitra, canWriteMitra } from "../../../utils/permissions";
 import type { InvoiceData, InvoiceItem } from "../../../utils/invoiceTypes";
 import {
@@ -139,7 +143,18 @@ export default function BillingScreen() {
   const [sharingInvoiceId, setSharingInvoiceId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [messageIsError, setMessageIsError] = useState(false);
+  const [selectedFarmId, setSelectedFarmId] = useState<string | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(params.unitId ?? null);
+  const [viewMode, setViewMode] = useState<"create" | "invoices">("create");
+  const [invoiceSearch, setInvoiceSearch] = useState("");
+  const [filterDateFrom, setFilterDateFrom] = useState("");
+  const [filterDateTo, setFilterDateTo] = useState("");
+  const [accountDetailsOpen, setAccountDetailsOpen] = useState(false);
+  const [accountHolder, setAccountHolder] = useState("");
+  const [bankName, setBankName] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [ifscCode, setIfscCode] = useState("");
+  const [upiId, setUpiId] = useState("");
   const contentWidth = Math.min(width - 36, 1120);
   const isWideLayout = width >= 900;
   const isCustomer = user?.role === "customer";
@@ -211,10 +226,10 @@ export default function BillingScreen() {
 
   const units = unitsQuery.data?.items ?? [];
   const farms = farmsQuery.data?.items ?? [];
-  const activeSheds = useMemo(() => farms.flatMap((farm) => farm.sheds), [farms]);
-  const selectedFarm = farms.find((farm) => farm.sheds.some((shed) => shed.id === selectedUnitId)) ?? null;
+  const selectedFarm = farms.find((farm) => farm.id === selectedFarmId) ?? null;
+  const farmSheds = selectedFarm?.sheds ?? [];
   const selectedShed = farmsQuery.isSuccess
-    ? (activeSheds.find((shed) => shed.id === selectedUnitId) ?? null)
+    ? (farmSheds.find((shed) => shed.id === selectedUnitId) ?? null)
     : (units.find((unit) => unit.id === selectedUnitId) ?? null);
   const accountAddress = placeLine([
     selectedShed?.address_line1 || selectedFarm?.address_line1,
@@ -230,11 +245,33 @@ export default function BillingScreen() {
   const accountProprietor = selectedShed?.proprietor?.trim() || "";
 
   useEffect(() => {
-    if (!liveApi || !farmsQuery.isSuccess) return;
-    if (selectedUnitId && activeSheds.some((shed) => shed.id === selectedUnitId)) return;
-    const fromParam = params.unitId ? activeSheds.find((shed) => shed.id === params.unitId)?.id : undefined;
-    setSelectedUnitId(fromParam || activeSheds[0]?.id || null);
-  }, [liveApi, farmsQuery.isSuccess, activeSheds, params.unitId, selectedUnitId]);
+    if (!liveApi || !farmsQuery.isSuccess || farms.length === 0) return;
+    const fromParamShed = params.unitId
+      ? farms.find((farm) => farm.sheds.some((shed) => shed.id === params.unitId))
+      : undefined;
+    if (!selectedFarmId || !farms.some((farm) => farm.id === selectedFarmId)) {
+      setSelectedFarmId(fromParamShed?.id || farms[0]!.id);
+      return;
+    }
+  }, [liveApi, farmsQuery.isSuccess, farms, params.unitId, selectedFarmId]);
+
+  useEffect(() => {
+    if (!liveApi || !selectedFarm) return;
+    const sheds = selectedFarm.sheds;
+    if (selectedUnitId && sheds.some((shed) => shed.id === selectedUnitId)) return;
+    const fromParam = params.unitId && sheds.find((shed) => shed.id === params.unitId)?.id;
+    setSelectedUnitId(fromParam || sheds[0]?.id || null);
+  }, [liveApi, selectedFarm, params.unitId, selectedUnitId]);
+
+  const allShedIds = useMemo(() => farms.flatMap((farm) => farm.sheds.map((shed) => shed.id)), [farms]);
+  const allBillingQueries = useQueries({
+    queries: allShedIds.map((unitId) => ({
+      queryKey: ["mitra", "billing", unitId],
+      queryFn: () => listBillingSales(unitId, { limit: 200 }),
+      enabled: liveApi && !isCustomer && mitraRead && viewMode === "invoices" && Boolean(unitId),
+      staleTime: 20_000,
+    })),
+  });
 
   useEffect(() => {
     if (liveApi) {
@@ -269,66 +306,141 @@ export default function BillingScreen() {
     };
   }, [t, user?.id, liveApi, billingQuery.isLoading, unitsQuery.isLoading]);
 
+  const mapSalesToInvoices = useCallback(
+    (
+      sales: BillingSale[],
+      meta?: { farmName?: string; shedName?: string; address?: string; phone?: string; proprietor?: string },
+    ): InvoiceRecord[] => {
+      const grouped = new Map<string, InvoiceRecord>();
+      for (const sale of sales) {
+        const qty = money(sale.quantity);
+        const taxable = money(sale.taxable_value_inr);
+        const lineAmount = taxable > 0 ? taxable : money(sale.amount_inr);
+        const line = {
+          description: sale.item,
+          quantity: qty,
+          unitPrice: qty > 0 ? lineAmount / qty : money(sale.rate_inr),
+        };
+        const parsedRemarks = parseInvoiceRemarks(sale.remarks);
+        const tax = money(sale.total_tax_inr);
+        const existing = grouped.get(sale.invoice_no);
+        if (existing) {
+          existing.items.push(line);
+          existing.total += money(sale.amount_inr);
+          continue;
+        }
+        grouped.set(sale.invoice_no, {
+          id: sale.invoice_no,
+          userId: user?.id ?? "",
+          invoiceNumber: sale.invoice_no,
+          invoiceDate: formatInvoiceDate(sale.sale_date),
+          createdAt: sale.created_at,
+          customerName: sale.buyer,
+          sellerName: meta?.proprietor || accountProprietor || user?.name || t("Poultry Farm"),
+          sellerPhone: meta?.phone || accountPhone || user?.phone,
+          sellerEmail: user?.email,
+          businessName: meta?.farmName || accountName || user?.farmName?.trim() || user?.name || t("Poultry Farm"),
+          sellerShed: meta?.shedName || accountShed,
+          sellerAddress: meta?.address || accountAddress,
+          partyAddress: parsedRemarks.partyAddress,
+          partyContact: parsedRemarks.partyContact,
+          accountHolder: parsedRemarks.bank.accountHolder,
+          bankName: parsedRemarks.bank.bankName,
+          accountNumber: parsedRemarks.bank.accountNumber,
+          ifsc: parsedRemarks.bank.ifsc,
+          upi: parsedRemarks.bank.upi,
+          total: money(sale.amount_inr),
+          pdfUri: "",
+          items: [line],
+          gst:
+            tax > 0
+              ? {
+                  ratePct: money(sale.gst_rate_pct),
+                  sellerGstin: "",
+                  buyerGstin: sale.buyer_gstin || undefined,
+                  hsn: sale.hsn_sac || undefined,
+                  placeOfSupply: sale.place_of_supply_state || "",
+                  taxable,
+                  cgst: money(sale.cgst_inr),
+                  sgst: money(sale.sgst_inr),
+                  igst: money(sale.igst_inr),
+                  totalTax: tax,
+                  grand: money(sale.amount_inr),
+                }
+              : undefined,
+        });
+      }
+      return [...grouped.values()];
+    },
+    [t, user, accountProprietor, accountPhone, accountName, accountShed, accountAddress],
+  );
+
   const liveInvoices = useMemo((): InvoiceRecord[] => {
     if (!liveApi || !billingQuery.data) return [];
-    const grouped = new Map<string, InvoiceRecord>();
-    for (const sale of billingQuery.data.items) {
-      const qty = money(sale.quantity);
-      const taxable = money(sale.taxable_value_inr);
-      const lineAmount = taxable > 0 ? taxable : money(sale.amount_inr);
-      const line = {
-        description: sale.item,
-        quantity: qty,
-        unitPrice: qty > 0 ? lineAmount / qty : money(sale.rate_inr),
-      };
-      const remarkParts = (sale.remarks ?? "").split(" · ").map((part) => part.trim()).filter(Boolean);
-      const tax = money(sale.total_tax_inr);
-      const existing = grouped.get(sale.invoice_no);
-      if (existing) {
-        existing.items.push(line);
-        existing.total += money(sale.amount_inr);
-        continue;
-      }
-      grouped.set(sale.invoice_no, {
-        id: sale.invoice_no,
-        userId: user?.id ?? "",
-        invoiceNumber: sale.invoice_no,
-        invoiceDate: formatInvoiceDate(sale.sale_date),
-        createdAt: sale.created_at,
-        customerName: sale.buyer,
-        sellerName: accountProprietor || user?.name || t("Poultry Farm"),
-        sellerPhone: accountPhone || user?.phone,
-        sellerEmail: user?.email,
-        businessName: accountName || user?.farmName?.trim() || user?.name || t("Poultry Farm"),
-        sellerShed: accountShed,
-        sellerAddress: accountAddress,
-        partyAddress: remarkParts[0],
-        partyContact: remarkParts[1],
-        total: money(sale.amount_inr),
-        pdfUri: "",
-        items: [line],
-        gst:
-          tax > 0
-            ? {
-                ratePct: money(sale.gst_rate_pct),
-                sellerGstin: "",
-                buyerGstin: sale.buyer_gstin || undefined,
-                hsn: sale.hsn_sac || undefined,
-                placeOfSupply: sale.place_of_supply_state || "",
-                taxable,
-                cgst: money(sale.cgst_inr),
-                sgst: money(sale.sgst_inr),
-                igst: money(sale.igst_inr),
-                totalTax: tax,
-                grand: money(sale.amount_inr),
-              }
-            : undefined,
-      });
-    }
-    return [...grouped.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [liveApi, billingQuery.data, t, user, accountProprietor, accountPhone, accountName, accountShed, accountAddress]);
+    return mapSalesToInvoices(billingQuery.data.items).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [liveApi, billingQuery.data, mapSalesToInvoices]);
 
-  const displayedInvoices = liveApi ? liveInvoices : invoices;
+  const bookInvoices = useMemo((): InvoiceRecord[] => {
+    if (!liveApi) return invoices;
+    if (viewMode !== "invoices") return liveInvoices;
+    const shedMeta = new Map(
+      farms.flatMap((farm) =>
+        farm.sheds.map((shed) => [
+          shed.id,
+          {
+            farmName: farm.name,
+            shedName: shed.name,
+            address: placeLine([
+              shed.address_line1 || farm.address_line1,
+              shed.village_city || farm.village_city,
+              shed.tehsil || farm.tehsil,
+              shed.district || farm.district,
+              shed.state || farm.state,
+              shed.pincode || farm.pincode,
+            ]),
+            phone: shed.contact_phone || farm.contact_phone || "",
+            proprietor: shed.proprietor?.trim() || "",
+          },
+        ]),
+      ),
+    );
+    const merged = new Map<string, InvoiceRecord>();
+    allBillingQueries.forEach((query, index) => {
+      const unitId = allShedIds[index];
+      if (!unitId || !query.data?.items) return;
+      const meta = shedMeta.get(unitId);
+      for (const invoice of mapSalesToInvoices(query.data.items, meta)) {
+        const existing = merged.get(invoice.invoiceNumber);
+        if (!existing || invoice.createdAt > existing.createdAt) merged.set(invoice.invoiceNumber, invoice);
+      }
+    });
+    return [...merged.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [liveApi, invoices, viewMode, liveInvoices, farms, allBillingQueries, allShedIds, mapSalesToInvoices]);
+
+  const displayedInvoices = useMemo(() => {
+    const source = viewMode === "invoices" ? bookInvoices : liveApi ? liveInvoices : invoices;
+    if (viewMode !== "invoices") return source;
+    const q = invoiceSearch.trim().toLowerCase();
+    const fromIso = filterDateFrom.trim() ? toIsoDate(filterDateFrom.trim()) : null;
+    const toIso = filterDateTo.trim() ? toIsoDate(filterDateTo.trim()) : fromIso;
+    return source.filter((invoice) => {
+      if (q) {
+        const hay = `${invoice.invoiceNumber} ${invoice.customerName}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (fromIso || toIso) {
+        const createdIso = invoice.createdAt.slice(0, 10);
+        const billIso = toIsoDate(invoice.invoiceDate) || createdIso;
+        const day = billIso || createdIso;
+        if (fromIso && day < fromIso) return false;
+        if (toIso && day > toIso) return false;
+      }
+      return true;
+    });
+  }, [viewMode, bookInvoices, liveApi, liveInvoices, invoices, invoiceSearch, filterDateFrom, filterDateTo]);
+
+  const isLoadingBookInvoices =
+    viewMode === "invoices" && liveApi && allBillingQueries.some((query) => query.isLoading);
 
   const selectRateUnit = (unit: string) => {
     setRateUnit(unit);
@@ -399,16 +511,7 @@ export default function BillingScreen() {
       rateUnit,
       qtyUnit,
     });
-    const description = [
-      t(category.itemLabel),
-      `${qty} ${t(qtyUnit)}`,
-      `${t(rateUnit)} ₹${rate}`,
-      billKind === "eggs" && (qtyUnit === "Tray" || qtyUnit === "Box (10 tray)")
-        ? `1 ${t("Tray")} = ${EGGS_PER_TRAY} ${t("Eggs")}`
-        : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+    const description = [t(category.itemLabel), `${qty} ${t(qtyUnit)}`, `${t(rateUnit)} Rs.${rate}`].join(" - ");
     const items: InvoiceItem[] = [{ description, quantity: qty, unitPrice: lineUnitPrice }];
 
     setMessage("");
@@ -428,6 +531,11 @@ export default function BillingScreen() {
         sellerAddress: accountAddress,
         partyAddress: partyAddress.trim() || undefined,
         partyContact: partyContact.trim() || undefined,
+        accountHolder: accountHolder.trim() || undefined,
+        bankName: bankName.trim() || undefined,
+        accountNumber: accountNumber.trim() || undefined,
+        ifsc: ifscCode.trim() || undefined,
+        upi: upiId.trim() || undefined,
         customerName: customerName.trim(),
         items,
         gst: gstQuote ?? undefined,
@@ -445,7 +553,17 @@ export default function BillingScreen() {
           amount_inr: total,
           bill_kind: billKind,
           rate_unit: billUnitKey(rateUnit),
-          remarks: [partyAddress.trim(), partyContact.trim()].filter(Boolean).join(" · ") || null,
+          remarks: encodeInvoiceRemarks({
+            partyAddress: partyAddress.trim() || undefined,
+            partyContact: partyContact.trim() || undefined,
+            bank: {
+              accountHolder: accountHolder.trim() || undefined,
+              bankName: bankName.trim() || undefined,
+              accountNumber: accountNumber.trim() || undefined,
+              ifsc: ifscCode.trim() || undefined,
+              upi: upiId.trim() || undefined,
+            },
+          }),
           pay_mode: "cash",
           invoice_kind: gstQuote ? "tax_invoice" : "receipt",
           ...(gstQuote
@@ -527,10 +645,23 @@ export default function BillingScreen() {
     sellerAddress: invoice.sellerAddress,
     partyAddress: invoice.partyAddress,
     partyContact: invoice.partyContact,
+    accountHolder: invoice.accountHolder,
+    bankName: invoice.bankName,
+    accountNumber: invoice.accountNumber,
+    ifsc: invoice.ifsc,
+    upi: invoice.upi,
     customerName: invoice.customerName,
     items: invoice.items,
     gst: invoice.gst,
   });
+
+  const selectFarm = (farmId: string) => {
+    setSelectedFarmId(farmId);
+    const farm = farms.find((item) => item.id === farmId);
+    const firstShed = farm?.sheds[0]?.id ?? null;
+    setSelectedUnitId(firstShed);
+    setMessage("");
+  };
 
   const handleOpenInvoice = async (invoice: InvoiceRecord) => {
     setMessage("");
@@ -617,22 +748,52 @@ export default function BillingScreen() {
       >
         <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center" }}>
           <Pressable
-            accessibilityLabel={t("Back to dashboard")}
+            accessibilityLabel={viewMode === "invoices" ? t("Back to create bill") : t("Back to dashboard")}
             accessibilityRole="button"
             className="mb-4 self-start cursor-pointer"
-            onPress={() => router.replace("/(tabs)/dashboard")}
+            onPress={() => {
+              if (viewMode === "invoices") {
+                setViewMode("create");
+                return;
+              }
+              router.replace("/(tabs)/dashboard");
+            }}
             style={{ minHeight: 40, flexDirection: "row", alignItems: "center", paddingRight: 12 }}
           >
             <Ionicons color="#14532D" name="arrow-back" size={18} />
             <Text style={{ marginLeft: 7, color: "#14532D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-              {t("Back to dashboard")}
+              {viewMode === "invoices" ? t("Back to create bill") : t("Back to dashboard")}
             </Text>
           </Pressable>
 
           <ModuleHeader
             title="Bill Book"
-            subtitle="Create eggs, litter, culls, or gunny bag bills, then share a watermarked PDF."
+            subtitle={
+              viewMode === "invoices"
+                ? "Search and open saved invoices by party or date."
+                : "Create eggs, litter, culls, or gunny bag bills, then share a watermarked PDF."
+            }
             tone="navy"
+            trailing={
+              viewMode === "create" ? (
+                <Pressable
+                  accessibilityLabel={t("Invoices")}
+                  accessibilityRole="button"
+                  onPress={() => setViewMode("invoices")}
+                  style={{
+                    minHeight: 40,
+                    borderRadius: 12,
+                    borderWidth: 1,
+                    borderColor: "#1D4ED8",
+                    backgroundColor: "#EFF6FF",
+                    paddingHorizontal: 14,
+                    justifyContent: "center",
+                  }}
+                >
+                  <Text style={{ color: "#1D4ED8", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{t("Invoices")}</Text>
+                </Pressable>
+              ) : undefined
+            }
           />
 
           {isCustomer ? (
@@ -680,41 +841,146 @@ export default function BillingScreen() {
                 </View>
               ) : null}
 
-              {liveApi && farms.length ? (
-                <View style={{ marginBottom: 16, gap: 12 }}>
-                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
-                    {t("Bill history")}
-                  </Text>
-                  {farms.map((farm) => (
-                    <View key={farm.id} style={{ gap: 8 }}>
-                      <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{farm.name}</Text>
-                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                        {farm.sheds.map((shed) => {
-                          const active = shed.id === selectedUnitId;
-                          return (
-                            <Pressable
-                              key={shed.id}
-                              onPress={() => setSelectedUnitId(shed.id)}
-                              style={{
-                                minHeight: 34,
-                                borderRadius: 999,
-                                borderWidth: 1,
-                                borderColor: active ? "#14532D" : colors.line,
-                                backgroundColor: active ? "#DCFCE7" : colors.card,
-                                paddingHorizontal: 12,
-                                justifyContent: "center",
-                              }}
-                            >
-                              <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{shed.name}</Text>
-                            </Pressable>
-                          );
-                        })}
+              {viewMode === "invoices" ? (
+                <View style={{ gap: 14 }}>
+                  <View
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      borderRadius: 18,
+                      backgroundColor: colors.card,
+                      padding: 14,
+                      gap: 12,
+                    }}
+                  >
+                    <TextInput
+                      accessibilityLabel={t("Search invoices")}
+                      onChangeText={setInvoiceSearch}
+                      placeholder={t("Search invoice or party")}
+                      placeholderTextColor="#94A3B8"
+                      style={fieldStyle}
+                      value={invoiceSearch}
+                    />
+                    <View style={{ flexDirection: isWideLayout ? "row" : "column", gap: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ marginBottom: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                          {t("From date")}
+                        </Text>
+                        <TextInput
+                          accessibilityLabel={t("From date")}
+                          keyboardType="number-pad"
+                          onChangeText={(value) => setFilterDateFrom(maskBillDate(value))}
+                          placeholder="dd/mm/yyyy"
+                          placeholderTextColor="#94A3B8"
+                          style={fieldStyle}
+                          value={filterDateFrom}
+                        />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ marginBottom: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                          {t("To date")}
+                        </Text>
+                        <TextInput
+                          accessibilityLabel={t("To date")}
+                          keyboardType="number-pad"
+                          onChangeText={(value) => setFilterDateTo(maskBillDate(value))}
+                          placeholder="dd/mm/yyyy"
+                          placeholderTextColor="#94A3B8"
+                          style={fieldStyle}
+                          value={filterDateTo}
+                        />
                       </View>
                     </View>
-                  ))}
-                </View>
-              ) : null}
+                    <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                      {t("Leave To date empty to filter one day. Use both for a date range.")}
+                    </Text>
+                  </View>
 
+                  {isLoadingInvoices || isLoadingBookInvoices ? (
+                    <View style={{ alignItems: "center", padding: 24 }}>
+                      <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                        {t("Loading invoices")}
+                      </Text>
+                    </View>
+                  ) : displayedInvoices.length ? (
+                    <View style={{ gap: 10 }}>
+                      {displayedInvoices.map((invoice) => (
+                        <View
+                          key={invoice.id}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            borderWidth: 1,
+                            borderColor: colors.line,
+                            borderRadius: 18,
+                            backgroundColor: colors.card,
+                            padding: 14,
+                          }}
+                        >
+                          <Pressable
+                            accessibilityLabel={`${t("Open invoice PDF")} ${invoice.invoiceNumber}`}
+                            accessibilityRole="button"
+                            className="flex-1 cursor-pointer"
+                            onPress={() => void handleOpenInvoice(invoice)}
+                            style={{ minHeight: 52, flexDirection: "row", alignItems: "center" }}
+                          >
+                            <View
+                              style={{
+                                width: 42,
+                                height: 42,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                borderRadius: 13,
+                                backgroundColor: "#EAF8EC",
+                              }}
+                            >
+                              <Ionicons color="#14532D" name="document-text-outline" size={21} />
+                            </View>
+                            <View style={{ flex: 1, minWidth: 0, marginLeft: 11 }}>
+                              <Text
+                                numberOfLines={1}
+                                style={{ color: colors.primary, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}
+                              >
+                                {invoice.invoiceNumber} · {invoice.customerName}
+                              </Text>
+                              <Text style={{ marginTop: 3, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+                                {formatInvoiceDate(invoice.createdAt)} · {formatCurrency(invoice.total, language)}
+                                {invoice.businessName ? ` · ${invoice.businessName}` : ""}
+                              </Text>
+                            </View>
+                            <Text style={{ marginRight: 8, color: "#16A34A", fontFamily: "Poppins_600SemiBold", fontSize: 10 }}>
+                              {t("Open PDF")}
+                            </Text>
+                          </Pressable>
+                          <Pressable
+                            accessibilityLabel={`${t("Share invoice")} ${invoice.invoiceNumber}`}
+                            accessibilityRole="button"
+                            className="cursor-pointer"
+                            disabled={sharingInvoiceId !== null}
+                            onPress={() => void handleShareInvoice(invoice)}
+                            style={{
+                              width: 42,
+                              height: 42,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              borderRadius: 13,
+                              backgroundColor: "#EFF6FF",
+                            }}
+                          >
+                            <Ionicons color="#1D4ED8" name="share-outline" size={19} />
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <EmptyState
+                      icon="receipt-outline"
+                      title="No invoices yet"
+                      description="Created invoices will be saved here so you can open or share them later."
+                    />
+                  )}
+                </View>
+              ) : (
               <View
                 style={{
                   flexDirection: isWideLayout ? "row" : "column",
@@ -789,46 +1055,24 @@ export default function BillingScreen() {
                     })}
                   </View>
 
-                  {liveApi && (accountName || accountShed) ? (
-                    <View style={{ marginBottom: 14, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                      {[
-                        {
-                          title: t("Farm"),
-                          lines: [accountName, accountShed, accountProprietor, accountAddress, accountPhone],
-                        },
-                        {
-                          title: t("Account details"),
-                          lines: [accountName, accountShed, accountAddress, accountPhone],
-                        },
-                        {
-                          title: t("Stamp and sign"),
-                          lines: [accountProprietor || accountName, t("Authorised signatory")],
-                        },
-                      ].map((box) => (
-                        <View
-                          key={box.title}
-                          style={{
-                            flexGrow: 1,
-                            flexBasis: 180,
-                            minHeight: 96,
-                            borderWidth: 1.5,
-                            borderColor: "#14532D",
-                            borderRadius: 12,
-                            backgroundColor: colors.card,
-                            padding: 10,
-                            gap: 2,
-                          }}
-                        >
-                          <Text style={{ color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 10, textTransform: "uppercase" }}>
-                            {box.title}
-                          </Text>
-                          {box.lines.filter(Boolean).map((line, index) => (
-                            <Text key={`${box.title}-${index}`} style={{ color: colors.ink, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                              {line}
-                            </Text>
-                          ))}
-                        </View>
-                      ))}
+                  {liveApi ? (
+                    <View style={{ gap: 14, marginBottom: 14 }}>
+                      <BillBookOverlaySelect
+                        label={t("Farm")}
+                        value={selectedFarmId}
+                        options={farms.map((farm) => ({ id: farm.id, label: farm.name }))}
+                        placeholder={t("Select farm")}
+                        onChange={selectFarm}
+                        disabled={farms.length <= 1}
+                      />
+                      <BillBookOverlaySelect
+                        label={t("Shed")}
+                        value={selectedUnitId}
+                        options={farmSheds.map((shed) => ({ id: shed.id, label: shed.name }))}
+                        placeholder={t("Select shed")}
+                        onChange={setSelectedUnitId}
+                        disabled={farmSheds.length <= 1}
+                      />
                     </View>
                   ) : null}
 
@@ -890,6 +1134,95 @@ export default function BillingScreen() {
                         style={fieldStyle}
                         value={partyContact}
                       />
+                    </View>
+
+                    <View style={{ gap: 10 }}>
+                      <Pressable
+                        accessibilityLabel={t("Account details")}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: accountDetailsOpen }}
+                        onPress={() => setAccountDetailsOpen((open) => !open)}
+                        style={{
+                          minHeight: 44,
+                          flexDirection: "row",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          borderWidth: 1,
+                          borderColor: colors.line,
+                          borderRadius: 14,
+                          backgroundColor: colors.cardSoft,
+                          paddingHorizontal: 14,
+                        }}
+                      >
+                        <View style={{ flex: 1, minWidth: 0, paddingRight: 10 }}>
+                          <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                            {t("Account details")}
+                          </Text>
+                          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                            {t("Shown on the invoice for payment. Optional.")}
+                          </Text>
+                        </View>
+                        <View
+                          style={{
+                            width: 32,
+                            height: 32,
+                            borderRadius: 10,
+                            alignItems: "center",
+                            justifyContent: "center",
+                            backgroundColor: accountDetailsOpen ? "#DBEAFE" : "#EFF6FF",
+                          }}
+                        >
+                          <Ionicons color="#1D4ED8" name={accountDetailsOpen ? "remove" : "add"} size={18} />
+                        </View>
+                      </Pressable>
+                      {accountDetailsOpen ? (
+                        <>
+                          <TextInput
+                            accessibilityLabel={t("Account holder")}
+                            onChangeText={setAccountHolder}
+                            placeholder={t("Account holder")}
+                            placeholderTextColor="#94A3B8"
+                            style={fieldStyle}
+                            value={accountHolder}
+                          />
+                          <TextInput
+                            accessibilityLabel={t("Bank name")}
+                            onChangeText={setBankName}
+                            placeholder={t("Bank name")}
+                            placeholderTextColor="#94A3B8"
+                            style={fieldStyle}
+                            value={bankName}
+                          />
+                          <TextInput
+                            accessibilityLabel={t("Account number")}
+                            keyboardType="number-pad"
+                            maxLength={18}
+                            onChangeText={(value) => setAccountNumber(value.replace(/\D/g, "").slice(0, 18))}
+                            placeholder={t("Account number")}
+                            placeholderTextColor="#94A3B8"
+                            style={fieldStyle}
+                            value={accountNumber}
+                          />
+                          <TextInput
+                            accessibilityLabel={t("IFSC")}
+                            autoCapitalize="characters"
+                            maxLength={11}
+                            onChangeText={(value) => setIfscCode(value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11))}
+                            placeholder={t("IFSC")}
+                            placeholderTextColor="#94A3B8"
+                            style={fieldStyle}
+                            value={ifscCode}
+                          />
+                          <TextInput
+                            accessibilityLabel={t("UPI ID")}
+                            onChangeText={setUpiId}
+                            placeholder={t("UPI ID (optional)")}
+                            placeholderTextColor="#94A3B8"
+                            style={fieldStyle}
+                            value={upiId}
+                          />
+                        </>
+                      ) : null}
                     </View>
 
                     <View>
@@ -1123,7 +1456,7 @@ export default function BillingScreen() {
                   }}
                 >
                   <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {accountName && accountShed ? `${accountName} · ${accountShed}` : t("Saved invoices")}
+                    {accountName && accountShed ? `${accountName} · ${accountShed}` : t("Recent invoices")}
                   </Text>
                   {isLoadingInvoices ? (
                     <View style={{ alignItems: "center", padding: 24 }}>
@@ -1249,6 +1582,7 @@ export default function BillingScreen() {
                   )}
                 </View>
               </View>
+              )}
             </>
           )}
         </View>
