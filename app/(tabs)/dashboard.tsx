@@ -145,12 +145,14 @@ export default function DashboardScreen() {
   const marketQuery = useMarketDashboard(null, true, { refetchInterval: 5 * 60_000 });
   const [rateDetail, setRateDetail] = useState<RateDetail | null>(null);
   const [locationOnboardingOpen, setLocationOnboardingOpen] = useState(false);
-  const pagePadding = width < 480 ? 12 : 18;
+  const pagePadding = width < 480 ? 12 : sidebarVisible ? 14 : 18;
   const rateColumns = width >= 980 ? 3 : 1;
-  const materialsBeside = width >= 860;
-  /** Energy + Protein side by side; Fiber sits under (short list). */
-  const materialPairBeside = width >= 520;
-  const contentWidth = Math.min(Math.max(0, width - pagePadding * 2), 1180);
+  /** Farm Mitra | Raw materials side-by-side on wide content. */
+  const materialsBeside = width >= 960;
+  /** Two-column ingredient lists when the materials panel is wide enough. */
+  const materialItemColumns = materialsBeside || width >= 560;
+  /** Fill the area next to the sidebar — no artificial max-width cap. */
+  const contentWidth = Math.max(0, width - pagePadding * 2);
   const helloName = firstName(user?.name) || t("farmer");
 
   useFocusEffect(
@@ -616,13 +618,16 @@ export default function DashboardScreen() {
           <View
             style={{
               flexDirection: materialsBeside ? "row" : "column",
+              flexWrap: "nowrap",
               alignItems: "flex-start",
-              gap: materialsBeside ? 16 : 18,
+              gap: materialsBeside ? 14 : 18,
             }}
           >
             <View
               style={{
-                flex: materialsBeside ? 1.15 : undefined,
+                flexGrow: materialsBeside ? 54 : undefined,
+                flexShrink: 1,
+                flexBasis: materialsBeside ? 0 : "auto",
                 width: materialsBeside ? undefined : "100%",
                 minWidth: 0,
                 gap: 18,
@@ -643,9 +648,11 @@ export default function DashboardScreen() {
 
             <View
               style={{
-                flex: materialsBeside ? 0.85 : undefined,
+                flexGrow: materialsBeside ? 46 : undefined,
+                flexShrink: 1,
+                flexBasis: materialsBeside ? 0 : "auto",
                 width: materialsBeside ? undefined : "100%",
-                minWidth: 0,
+                minWidth: materialsBeside ? 300 : 0,
                 gap: 18,
               }}
             >
@@ -659,14 +666,14 @@ export default function DashboardScreen() {
                     <View
                       key={item.id}
                       style={{
-                        minHeight: 30,
+                        minHeight: 34,
                         flexDirection: "row",
                         alignItems: "center",
                         borderRadius: 8,
                         backgroundColor: theme.card,
-                        paddingHorizontal: 6,
-                        paddingVertical: 4,
-                        gap: 5,
+                        paddingHorizontal: 8,
+                        paddingVertical: 6,
+                        gap: 6,
                       }}
                     >
                       <PictureSymbol name={MATERIAL_PICTURE[item.id] ?? "sack"} size={22} />
@@ -677,39 +684,40 @@ export default function DashboardScreen() {
                           minWidth: 0,
                           color: theme.ink,
                           fontFamily: "Poppins_600SemiBold",
-                          fontSize: 10,
+                          fontSize: 11,
                         }}
                       >
                         {t(item.name)}
                       </Text>
-                      <Text style={{ color: theme.primary, fontFamily: "Poppins_700Bold", fontSize: 11 }}>
+                      <Text
+                        style={{
+                          flexShrink: 0,
+                          color: theme.primary,
+                          fontFamily: "Poppins_700Bold",
+                          fontSize: 12,
+                        }}
+                      >
                         ₹{n(String(item.price))}
                       </Text>
                     </View>
                   );
 
-                  const categoryCard = (
-                    groupId: "energy" | "fiber" | "protein",
-                    opts?: { flex?: boolean; itemColumns?: boolean },
-                  ) => {
+                  const categoryCard = (groupId: "energy" | "fiber" | "protein", columns: 1 | 2) => {
                     const group = RAW_MATERIAL_GROUPS.find((g) => g.id === groupId);
                     if (!group) return null;
                     const rows = rawMaterials.filter((item) => item.group === groupId);
                     if (!rows.length) return null;
-                    const twoCol = Boolean(opts?.itemColumns && materialPairBeside && rows.length > 3);
+                    const twoCol = columns === 2 && rows.length > 1;
                     return (
                       <View
                         key={groupId}
                         style={{
-                          flexGrow: opts?.flex ? 1 : undefined,
-                          flexShrink: 1,
-                          flexBasis: opts?.flex && materialPairBeside ? 130 : "100%",
-                          minWidth: opts?.flex && materialPairBeside ? 110 : undefined,
+                          width: "100%",
                           borderRadius: 10,
                           borderWidth: 1,
                           borderColor: theme.line,
                           backgroundColor: theme.cardSoft,
-                          padding: 8,
+                          padding: 10,
                           gap: 6,
                         }}
                       >
@@ -725,9 +733,9 @@ export default function DashboardScreen() {
                           {t(group.title)}
                         </Text>
                         {twoCol ? (
-                          <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -2 }}>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
                             {rows.map((item) => (
-                              <View key={item.id} style={{ width: "50%", paddingHorizontal: 2, paddingBottom: 4 }}>
+                              <View key={item.id} style={{ width: "50%", paddingRight: 4, paddingBottom: 4 }}>
                                 {materialRow(item)}
                               </View>
                             ))}
@@ -739,19 +747,12 @@ export default function DashboardScreen() {
                     );
                   };
 
+                  // Always stack Protein → Energy → Fiber (no overlapping side-by-side cards).
                   return (
-                    <View style={{ gap: 8 }}>
-                      {categoryCard("protein", { itemColumns: true })}
-                      <View
-                        style={{
-                          flexDirection: materialPairBeside ? "row" : "column",
-                          alignItems: "flex-start",
-                          gap: 8,
-                        }}
-                      >
-                        {categoryCard("energy", { flex: true, itemColumns: true })}
-                        {categoryCard("fiber", { flex: true })}
-                      </View>
+                    <View style={{ width: "100%", gap: 8 }}>
+                      {categoryCard("protein", materialItemColumns ? 2 : 1)}
+                      {categoryCard("energy", materialItemColumns ? 2 : 1)}
+                      {categoryCard("fiber", 1)}
                     </View>
                   );
                 })()}

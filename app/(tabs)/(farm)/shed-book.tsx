@@ -201,6 +201,8 @@ export default function ShedBookScreen() {
   const [message, setMessage] = useState("");
   const [collapseMode, setCollapseMode] = useState<CollapseMode>("week");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  /** Whole phase sheet open/minimized (Growing 1–17, Pre-Layer 18–34, …). */
+  const [sheetOpen, setSheetOpen] = useState<Record<string, boolean>>({});
 
   const [period, setPeriod] = useState<LayerPeriod>("growing");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -737,6 +739,15 @@ export default function ShedBookScreen() {
     setExpanded(next);
   };
 
+  const isSheetOpen = (sheetKey: string) => sheetOpen[sheetKey] !== false;
+
+  const toggleSheet = (sheetKey: string) => {
+    setSheetOpen((current) => ({
+      ...current,
+      [sheetKey]: !(current[sheetKey] !== false),
+    }));
+  };
+
   const openAddBatch = () => {
     setEditingBatch(null);
     setBatchForm({ batch_code: `B-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}` });
@@ -938,14 +949,82 @@ export default function ShedBookScreen() {
       cols.reduce((sum, col) => sum + col.width, 0),
       contentWidth,
     );
+    const sheetKey = phaseId;
+    const open = isSheetOpen(sheetKey);
+    const weekHint =
+      groups.length > 0
+        ? groups.length === 1
+          ? groups[0].label
+          : `${groups[0].label} – ${groups[groups.length - 1].label}`
+        : null;
     let rowIndex = 0;
     return (
       <View style={{ borderWidth: 1.5, borderColor: SHEET_COLORS.grid, borderRadius: 4, overflow: "hidden", backgroundColor: "#FFFFFF" }}>
-        <View style={{ flexDirection: "row", borderBottomWidth: 1.5, borderBottomColor: SHEET_COLORS.grid, minHeight: 40 }}>
-          <View style={{ flex: 1.1, backgroundColor: SHEET_COLORS.farmBlue, justifyContent: "center", paddingHorizontal: 10, paddingVertical: 8, borderRightWidth: 1.5, borderRightColor: SHEET_COLORS.grid }}>
-            <Text style={{ color: SHEET_COLORS.farmBlueText, fontFamily: "Poppins_700Bold", fontSize: 11, textTransform: "uppercase" }} numberOfLines={2}>
-              {farmTitle}
-            </Text>
+        <View
+          style={{
+            flexDirection: "row",
+            borderBottomWidth: open ? 1.5 : 0,
+            borderBottomColor: SHEET_COLORS.grid,
+            minHeight: 40,
+          }}
+        >
+          <View
+            style={{
+              flex: 1.1,
+              backgroundColor: SHEET_COLORS.farmBlue,
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 8,
+              paddingHorizontal: 10,
+              paddingVertical: 6,
+              borderRightWidth: 1.5,
+              borderRightColor: SHEET_COLORS.grid,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text
+                style={{
+                  color: SHEET_COLORS.farmBlueText,
+                  fontFamily: "Poppins_700Bold",
+                  fontSize: 11,
+                  textTransform: "uppercase",
+                }}
+                numberOfLines={2}
+              >
+                {farmTitle}
+              </Text>
+              {!open && weekHint ? (
+                <Text
+                  numberOfLines={1}
+                  style={{ marginTop: 2, color: SHEET_COLORS.farmBlueText, fontFamily: "Poppins_500Medium", fontSize: 10, opacity: 0.9 }}
+                >
+                  {weekHint}
+                </Text>
+              ) : null}
+            </View>
+            <Pressable
+              accessibilityLabel={open ? t("Close sheet") : t("Open sheet")}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: open }}
+              hitSlop={6}
+              onPress={() => toggleSheet(sheetKey)}
+              style={{
+                flexShrink: 0,
+                minHeight: 28,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                borderRadius: 8,
+                backgroundColor: "rgba(255,255,255,0.22)",
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+              }}
+            >
+              <Ionicons color={SHEET_COLORS.farmBlueText} name={open ? "chevron-up" : "chevron-down"} size={16} />
+              <Text style={{ color: SHEET_COLORS.farmBlueText, fontFamily: "Poppins_700Bold", fontSize: 10 }}>
+                {open ? t("Close") : t("Open")}
+              </Text>
+            </Pressable>
           </View>
           <View style={{ flex: 1, backgroundColor: SHEET_COLORS.phaseYellow, justifyContent: "center", alignItems: "center", paddingHorizontal: 8, paddingVertical: 8 }}>
             <Text style={{ color: SHEET_COLORS.phaseYellowText, fontFamily: "Poppins_700Bold", fontSize: 11, textAlign: "center" }} numberOfLines={2}>
@@ -954,6 +1033,8 @@ export default function ShedBookScreen() {
           </View>
         </View>
 
+        {open ? (
+          <>
         {/* Middle title row (Hatch Date / Hen-Housed / Proprietor) — between farm banner and Date|Days */}
         <View style={{ flexDirection: "row", borderBottomWidth: 1.5, borderBottomColor: SHEET_COLORS.grid, minHeight: 36 }}>
           {meta.map((item, index) => (
@@ -1061,39 +1142,65 @@ export default function ShedBookScreen() {
                             key={`${group.key}-pdf-footer`}
                             style={{
                               width: tableWidth,
-                              flexDirection: "row",
-                              alignItems: "flex-start",
                               backgroundColor: "#E0E7FF",
                               borderBottomWidth: 1.5,
                               borderBottomColor: SHEET_COLORS.grid,
                             }}
                           >
-                            <View style={{ flex: 1, minHeight: 36, justifyContent: "center", paddingHorizontal: 10, paddingVertical: 8 }}>
-                              <Text numberOfLines={1} style={{ color: "#1E1B4B", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
-                                {line}
-                              </Text>
+                            <View style={{ flexDirection: "row", alignItems: "stretch" }}>
+                              <View
+                                style={{
+                                  flex: 1,
+                                  minHeight: 36,
+                                  justifyContent: "center",
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 8,
+                                }}
+                              >
+                                <Text numberOfLines={1} style={{ color: "#1E1B4B", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                                  {line}
+                                </Text>
+                              </View>
+                              {showLayStd ? (
+                                <>
+                                  <View style={{ width: 1.5, backgroundColor: SHEET_COLORS.grid }} />
+                                  <View
+                                    style={{
+                                      minWidth: 148,
+                                      minHeight: 36,
+                                      justifyContent: "center",
+                                      paddingHorizontal: 10,
+                                    }}
+                                  >
+                                    <Text numberOfLines={1} style={{ color: "#1E1B4B", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                                      {`${t("Std prod")} ${formatNumber(footer.std_prod_percent, 2)}%`}
+                                    </Text>
+                                  </View>
+                                </>
+                              ) : null}
                             </View>
                             {showLayStd ? (
-                              <View style={{ borderLeftWidth: 1.5, borderLeftColor: SHEET_COLORS.grid, minWidth: 168 }}>
-                                <View
-                                  style={{
-                                    minHeight: 36,
-                                    justifyContent: "center",
-                                    paddingHorizontal: 10,
-                                    borderBottomWidth: 1,
-                                    borderBottomColor: SHEET_COLORS.grid,
-                                  }}
-                                >
-                                  <Text numberOfLines={1} style={{ color: "#1E1B4B", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
-                                    {`${t("Std prod")} ${formatNumber(footer.std_prod_percent, 2)}%`}
-                                  </Text>
+                              <>
+                                {/* Full-width horizontal rule — mid weight between grid and soft slate. */}
+                                <View style={{ width: "100%", height: 1.5, backgroundColor: "#64748B" }} />
+                                <View style={{ flexDirection: "row", alignItems: "stretch" }}>
+                                  <View style={{ flex: 1, minHeight: 36, backgroundColor: "#E0E7FF" }} />
+                                  <View style={{ width: 1.5, backgroundColor: SHEET_COLORS.grid }} />
+                                  <View
+                                    style={{
+                                      minWidth: 148,
+                                      minHeight: 36,
+                                      justifyContent: "center",
+                                      paddingHorizontal: 10,
+                                      backgroundColor: "#EEF2FF",
+                                    }}
+                                  >
+                                    <Text numberOfLines={1} style={{ color: "#312E81", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
+                                      {`${t("Actual")} ${actualText}`}
+                                    </Text>
+                                  </View>
                                 </View>
-                                <View style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 10 }}>
-                                  <Text numberOfLines={1} style={{ color: "#312E81", fontFamily: "Poppins_700Bold", fontSize: 12 }}>
-                                    {`${t("Actual")} ${actualText}`}
-                                  </Text>
-                                </View>
-                              </View>
+                              </>
                             ) : null}
                           </View>
                         );
@@ -1110,6 +1217,8 @@ export default function ShedBookScreen() {
             ) : null}
           </View>
         </ScrollView>
+          </>
+        ) : null}
       </View>
     );
   };

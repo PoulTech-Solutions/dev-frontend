@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter, type Href } from "expo-router";
 import { Pressable, Text, View } from "react-native";
-import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
 
@@ -18,7 +17,6 @@ type ModuleCard = {
   color: string;
   background: string;
   href?: Href;
-  wide?: boolean;
 };
 
 const MODULES: ModuleCard[] = [
@@ -79,7 +77,6 @@ const MODULES: ModuleCard[] = [
     icon: "analytics-outline",
     color: "#15803D",
     background: "#DCFCE7",
-    wide: true,
   },
   {
     id: 8,
@@ -91,41 +88,19 @@ const MODULES: ModuleCard[] = [
   },
 ];
 
-function FlockSpark() {
-  const bars = [28, 42, 36, 55, 48, 62, 58, 70];
-  return (
-    <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 4, height: 42, marginTop: 8 }}>
-      {bars.map((height, index) => (
-        <View
-          key={`bar-${index}`}
-          style={{
-            flex: 1,
-            height,
-            borderRadius: 4,
-            backgroundColor: index % 2 === 0 ? "#86EFAC" : "#4ADE80",
-          }}
-        />
-      ))}
-    </View>
-  );
-}
-
 export function FarmMitraModulesGrid() {
   const router = useRouter();
-  const { width } = useAppLayout();
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const columns = width >= 980 ? 3 : width >= 640 ? 2 : 1;
 
+  // Match Services module grid: always 2 cards per row (phone + web).
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -5 }}>
       {MODULES.map((module) => {
         const active = Boolean(module.href);
-        const span = module.wide && columns > 1 ? Math.min(2, columns) : 1;
-        const cardWidth = `${(100 / columns) * span}%` as `${number}%`;
 
         return (
-          <View key={module.id} style={{ width: cardWidth, padding: 6 }}>
+          <View key={module.id} style={{ width: "50%", padding: 5 }}>
             <Pressable
               accessibilityLabel={active ? t(module.title) : `${t(module.title)}. ${t("Coming soon")}`}
               accessibilityRole="button"
@@ -135,53 +110,63 @@ export function FarmMitraModulesGrid() {
                 if (module.href) router.push(module.href);
               }}
               style={{
-                minHeight: module.wide ? 148 : 128,
+                minHeight: 132,
+                borderRadius: 14,
                 borderWidth: 1,
                 borderColor: active ? colors.accent : colors.line,
-                borderRadius: 16,
                 backgroundColor: active ? colors.card : colors.cardSoft,
-                padding: 14,
-                gap: 6,
+                padding: 12,
                 opacity: active ? 1 : 0.48,
               }}
             >
-              <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-                <View
-                  style={{
-                    width: 36,
-                    height: 36,
-                    borderRadius: 11,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    backgroundColor: module.background,
-                  }}
-                >
-                  <Ionicons color={module.color} name={module.icon} size={18} />
-                </View>
-                <Text style={{ flex: 1, minWidth: 0, color: colors.primary, fontFamily: BOLD, fontSize: 14, lineHeight: 19 }}>
-                  {t(module.title)}
-                </Text>
-                {active ? <Ionicons color={colors.accent} name="chevron-forward" size={16} /> : null}
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: module.background,
+                }}
+              >
+                <Ionicons color={module.color} name={module.icon} size={20} />
               </View>
 
+              <Text
+                numberOfLines={2}
+                style={{
+                  marginTop: 10,
+                  color: colors.ink,
+                  fontFamily: BOLD,
+                  fontSize: 13,
+                  lineHeight: 18,
+                  textTransform: "uppercase",
+                }}
+              >
+                {t(module.title)}
+              </Text>
+
               {module.subtitle ? (
-                <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12, lineHeight: 17 }}>
+                <Text
+                  numberOfLines={2}
+                  style={{ marginTop: 4, color: colors.muted, fontFamily: REGULAR, fontSize: 11, lineHeight: 15 }}
+                >
                   {t(module.subtitle)}
                 </Text>
               ) : null}
 
-              {module.id === 7 ? <FlockSpark /> : null}
-
-              {active && module.footer ? (
-                <Text style={{ marginTop: "auto", color: module.color, fontFamily: SEMIBOLD, fontSize: 11 }}>
-                  {t(module.footer)}
-                </Text>
-              ) : null}
-
-              {!active ? (
+              {active ? (
+                <View style={{ marginTop: "auto", paddingTop: 8, flexDirection: "row", alignItems: "center" }}>
+                  <Text style={{ color: "#15803D", fontFamily: SEMIBOLD, fontSize: 12 }}>
+                    {module.footer ? t(module.footer) : t("Open")}
+                  </Text>
+                  <Ionicons color="#15803D" name="chevron-forward" size={14} style={{ marginLeft: 2 }} />
+                </View>
+              ) : (
                 <View
                   style={{
                     marginTop: "auto",
+                    paddingTop: 8,
                     alignSelf: "flex-start",
                     borderRadius: 999,
                     backgroundColor: "#E2E8F0",
@@ -191,7 +176,7 @@ export function FarmMitraModulesGrid() {
                 >
                   <Text style={{ color: "#64748B", fontFamily: SEMIBOLD, fontSize: 11 }}>{t("Coming soon")}</Text>
                 </View>
-              ) : null}
+              )}
             </Pressable>
           </View>
         );

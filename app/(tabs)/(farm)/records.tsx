@@ -50,7 +50,7 @@ import { canDeleteMitra, canWriteMitra } from "../../../utils/permissions";
 export default function FarmRecordsScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ addFarm?: string; farmId?: string }>();
-  const { width } = useAppLayout();
+  const { width, sidebarVisible } = useAppLayout();
   const { colors, isDark } = useAppTheme();
   const pageBg = pageToneColor("green", isDark, colors.page);
   const { t, n } = useLanguage();
@@ -78,6 +78,8 @@ export default function FarmRecordsScreen() {
   };
   const [farms, setFarms] = useState<SavedFarm[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** Farms page vs sheds page for one farm (same drill-in on phone and web). */
+  const [farmDetailOpen, setFarmDetailOpen] = useState(false);
   const [farmOpen, setFarmOpen] = useState(false);
   const [shedOpen, setShedOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -98,7 +100,10 @@ export default function FarmRecordsScreen() {
   const [eggs, setEggs] = useState("");
   const [note, setNote] = useState("");
   const [flockForm, setFlockForm] = useState<LayerFlockFormState>(() => resetLayerFlockForm());
-  const columns = width >= 900 ? 3 : width >= 560 ? 2 : 1;
+  const pagePadding = width < 480 ? 12 : sidebarVisible ? 14 : 18;
+  const contentWidth = Math.max(0, width - pagePadding * 2);
+  const farmColumns = width >= 900 ? 3 : width >= 560 ? 2 : 1;
+  const shedColumns = width >= 900 ? 3 : width >= 560 ? 2 : 1;
   const maxUnits = farmTypesQuery.data?.max_units_per_owner ?? 10;
   const typeOptions = useMemo(() => {
     const items = farmTypesQuery.data?.items;
@@ -144,7 +149,16 @@ export default function FarmRecordsScreen() {
     fontFamily: "Poppins_500Medium",
     backgroundColor: colors.cardSoft,
   } as const;
-  const selected = farms.find((farm) => farm.id === selectedId) ?? farms[0];
+  const selected = farms.find((farm) => farm.id === selectedId) ?? null;
+
+  const openFarmDetail = useCallback((farmId: string) => {
+    setSelectedId(farmId);
+    setFarmDetailOpen(true);
+  }, []);
+
+  const closeFarmDetail = useCallback(() => {
+    setFarmDetailOpen(false);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!userId || isCustomer) return;
@@ -155,11 +169,13 @@ export default function FarmRecordsScreen() {
       setFarms(next);
       setSelectedId((current) => {
         if (current && next.some((farm) => farm.id === current)) return current;
-        return next[0]?.id ?? null;
+        setFarmDetailOpen(false);
+        return null;
       });
     } catch (err) {
       setError(formatMitraUserMessage(err, t));
       setFarms([]);
+      setFarmDetailOpen(false);
     } finally {
       setLoading(false);
     }
@@ -179,9 +195,9 @@ export default function FarmRecordsScreen() {
 
   useEffect(() => {
     if (typeof params.farmId === "string" && params.farmId && farms.some((f) => f.id === params.farmId)) {
-      setSelectedId(params.farmId);
+      openFarmDetail(params.farmId);
     }
-  }, [params.farmId, farms]);
+  }, [params.farmId, farms, openFarmDetail]);
 
   const farmTypeLabel = (value?: string) => {
     if (!value) return "";
@@ -243,7 +259,7 @@ export default function FarmRecordsScreen() {
           ...flockPayload,
         });
         setFarms((current) => [...current, farm]);
-        setSelectedId(farm.id);
+        openFarmDetail(farm.id);
       } else {
         const farm: SavedFarm = {
           id: `farm-${Date.now()}`,
@@ -256,7 +272,7 @@ export default function FarmRecordsScreen() {
         };
         await saveFarm(farm);
         setFarms((current) => [...current, farm]);
-        setSelectedId(farm.id);
+        openFarmDetail(farm.id);
       }
       setFarmName("");
       setFarmType(ADD_FARM_ENABLED_FARM_TYPE);
@@ -287,7 +303,10 @@ export default function FarmRecordsScreen() {
     setError("");
     try {
       await deleteMitraFarmById(farm.id);
-      if (selectedId === farm.id) setSelectedId(null);
+      if (selectedId === farm.id) {
+        setSelectedId(null);
+        setFarmDetailOpen(false);
+      }
       await refresh();
       await farmTrashQuery.refetch();
     } catch (err) {
@@ -438,16 +457,30 @@ export default function FarmRecordsScreen() {
     );
   };
 
+  const showShedPage = farmDetailOpen && !!selected;
+  const showFarmPage = !showShedPage;
+  const farmColWidth = farmColumns === 3 ? "33.333%" : farmColumns === 2 ? "50%" : "100%";
+  const shedColWidth = shedColumns === 3 ? "33.333%" : shedColumns === 2 ? "50%" : "100%";
+  const openAddShed = () => {
+    setNote("");
+    setError("");
+    setFarmType(ADD_FARM_ENABLED_FARM_TYPE);
+    setFlockForm(resetLayerFlockForm());
+    setShedOpen(true);
+  };
+
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
-      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 28 }}>
-        <View style={{ width: "100%", maxWidth: 1080, alignSelf: "center" }}>
+      <ScrollView contentContainerStyle={{ padding: pagePadding, paddingBottom: 28 }}>
+        <View style={{ width: contentWidth || "100%", maxWidth: "100%", alignSelf: "center" }}>
           <ModuleHeader
             title={isCustomer ? "Farm" : "My Farm"}
             subtitle={
               isCustomer
                 ? "Farm management tools are available to Poultry Owner accounts."
-                : "Each farm can hold more than one shed."
+                : showShedPage
+                  ? "Sheds on this farm"
+                  : "Each farm can hold more than one shed."
             }
             tone="green"
           />
@@ -461,37 +494,7 @@ export default function FarmRecordsScreen() {
             />
           ) : (
             <>
-              <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4, marginBottom: 12 }}>
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {t("Farms")}
-                  </Text>
-                  {liveApi ? (
-                    <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                      {n(farms.length)} {t("farms")} · {n(farms.reduce((sum, f) => sum + f.sheds.length, 0))} /{" "}
-                      {n(maxUnits)} {t("sheds")}
-                    </Text>
-                  ) : null}
-                </View>
-                {canWrite || !liveApi ? (
-                  <Pressable
-                    accessibilityLabel={t("Add a farm")}
-                    onPress={openAddFarmModal}
-                    style={{
-                      width: 44,
-                      height: 44,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderRadius: 14,
-                      backgroundColor: "#15803D",
-                    }}
-                  >
-                    <Ionicons color="#FFFFFF" name="add" size={26} />
-                  </Pressable>
-                ) : null}
-              </View>
-
-              {liveApi && !mitraPurchased ? (
+              {liveApi && !mitraPurchased && showFarmPage ? (
                 <Text style={{ marginBottom: 12, color: "#B45309", fontFamily: "Poppins_500Medium", fontSize: 13 }}>
                   {t("Farm Mitra requires an active plan. Purchase a plan to add farm units.")}
                 </Text>
@@ -507,99 +510,178 @@ export default function FarmRecordsScreen() {
                 />
               ) : null}
 
-              {!loading && farms.length === 0 ? (
-                <EmptyState
-                  description={
-                    liveApi
-                      ? mitraPurchased
-                        ? "Add your first farm unit to start daily records and billing."
-                        : "Purchase a Farm Mitra plan to register farm units."
-                      : "Add a farm to begin flock records."
-                  }
-                  icon="leaf-outline"
-                  title="No farms yet"
-                  tone="green"
-                />
-              ) : null}
-
-              <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
-                {farms.map((farm) => {
-                  const active = farm.id === selected?.id;
-                  const typeLabel = farmTypeLabel(farm.farmType);
-                  return (
-                    <View key={farm.id} style={{ width: columns === 1 ? "100%" : "50%", padding: 6 }}>
+              {showFarmPage ? (
+                <>
+                  <View style={{ flexDirection: "row", alignItems: "center", marginTop: 4, marginBottom: 12 }}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+                        {t("Farms")}
+                      </Text>
+                      {liveApi ? (
+                        <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                          {n(farms.length)} {t("farms")} · {n(farms.reduce((sum, f) => sum + f.sheds.length, 0))} /{" "}
+                          {n(maxUnits)} {t("sheds")}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {canWrite || !liveApi ? (
                       <Pressable
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: active }}
-                        onPress={() => setSelectedId(farm.id)}
+                        accessibilityLabel={t("Add a farm")}
+                        onPress={openAddFarmModal}
                         style={{
-                          minHeight: 92,
-                          flexDirection: "row",
+                          width: 44,
+                          height: 44,
                           alignItems: "center",
-                          borderWidth: 2,
-                          borderColor: active ? "#15803D" : colors.line,
-                          borderRadius: 18,
-                          backgroundColor: colors.card,
-                          padding: 12,
+                          justifyContent: "center",
+                          borderRadius: 14,
+                          backgroundColor: "#15803D",
                         }}
                       >
-                        <PictureSymbol name="barn" size={56} />
-                        <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
-                          <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
-                            {farm.name}
-                          </Text>
-                          <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                            {[typeLabel, farm.place || t("No place set"), `${n(farm.sheds.length)} ${t("Sheds")}`]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </Text>
-                        </View>
-                        {liveApi && canDelete ? (
-                          <Pressable
-                            accessibilityLabel={
-                              farm.sheds.length > 0 ? t("Remove sheds before deleting farm") : t("Move farm to trash")
-                            }
-                            disabled={farm.sheds.length > 0}
-                            hitSlop={8}
-                            onPress={(event) => {
-                              event.stopPropagation?.();
-                              void moveFarmToTrash(farm);
-                            }}
-                            style={{
-                              width: 36,
-                              height: 36,
-                              alignItems: "center",
-                              justifyContent: "center",
-                              borderRadius: 10,
-                              backgroundColor: farm.sheds.length > 0 ? colors.cardSoft : isDark ? colors.cardSoft : "#FEF2F2",
-                              opacity: farm.sheds.length > 0 ? 0.45 : 1,
-                            }}
-                          >
-                            <Ionicons color="#B91C1C" name="trash-outline" size={18} />
-                          </Pressable>
-                        ) : null}
+                        <Ionicons color="#FFFFFF" name="add" size={26} />
                       </Pressable>
-                    </View>
-                  );
-                })}
-              </View>
+                    ) : null}
+                  </View>
 
-              {selected ? (
-                <View style={{ marginTop: 18 }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 12, gap: 8 }}>
-                    <Text style={{ flex: 1, minWidth: 0, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                      {selected.name}
-                    </Text>
+                  {!loading && farms.length === 0 ? (
+                    <EmptyState
+                      description={
+                        liveApi
+                          ? mitraPurchased
+                            ? "Add your first farm unit to start daily records and billing."
+                            : "Purchase a Farm Mitra plan to register farm units."
+                          : "Add a farm to begin flock records."
+                      }
+                      icon="leaf-outline"
+                      title="No farms yet"
+                      tone="green"
+                    />
+                  ) : null}
+
+                  {!loading && farms.length > 0 ? (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
+                      {farms.map((farm) => {
+                        const typeLabel = farmTypeLabel(farm.farmType);
+                        return (
+                          <View key={farm.id} style={{ width: farmColWidth, padding: 6 }}>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => openFarmDetail(farm.id)}
+                              style={{
+                                minHeight: 92,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                borderWidth: 1,
+                                borderColor: colors.line,
+                                borderRadius: 18,
+                                backgroundColor: colors.card,
+                                padding: 12,
+                              }}
+                            >
+                              <PictureSymbol name="barn" size={56} />
+                              <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
+                                <Text
+                                  numberOfLines={1}
+                                  style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}
+                                >
+                                  {farm.name}
+                                </Text>
+                                <Text
+                                  style={{
+                                    marginTop: 2,
+                                    color: colors.muted,
+                                    fontFamily: "Poppins_400Regular",
+                                    fontSize: 13,
+                                  }}
+                                >
+                                  {[typeLabel, farm.place || t("No place set"), `${n(farm.sheds.length)} ${t("Sheds")}`]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </Text>
+                              </View>
+                              <Ionicons color={colors.muted} name="chevron-forward" size={20} />
+                              {liveApi && canDelete ? (
+                                <Pressable
+                                  accessibilityLabel={
+                                    farm.sheds.length > 0
+                                      ? t("Remove sheds before deleting farm")
+                                      : t("Move farm to trash")
+                                  }
+                                  disabled={farm.sheds.length > 0}
+                                  hitSlop={8}
+                                  onPress={(event) => {
+                                    event.stopPropagation?.();
+                                    void moveFarmToTrash(farm);
+                                  }}
+                                  style={{
+                                    width: 36,
+                                    height: 36,
+                                    marginLeft: 4,
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    borderRadius: 10,
+                                    backgroundColor:
+                                      farm.sheds.length > 0
+                                        ? colors.cardSoft
+                                        : isDark
+                                          ? colors.cardSoft
+                                          : "#FEF2F2",
+                                    opacity: farm.sheds.length > 0 ? 0.45 : 1,
+                                  }}
+                                >
+                                  <Ionicons color="#B91C1C" name="trash-outline" size={18} />
+                                </Pressable>
+                              ) : null}
+                            </Pressable>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                </>
+              ) : null}
+
+              {showShedPage && selected ? (
+                <>
+                  <View
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      marginTop: 4,
+                      marginBottom: 12,
+                      gap: 8,
+                    }}
+                  >
+                    <Pressable
+                      accessibilityLabel={t("Back to farms")}
+                      hitSlop={8}
+                      onPress={closeFarmDetail}
+                      style={{
+                        width: 40,
+                        height: 40,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        borderRadius: 12,
+                        backgroundColor: colors.cardSoft,
+                      }}
+                    >
+                      <Ionicons color={colors.primary} name="chevron-back" size={22} />
+                    </Pressable>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}
+                      >
+                        {selected.name}
+                      </Text>
+                      <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                        {n(selected.sheds.length)} {t("Sheds")}
+                        {selected.farmType ? ` · ${farmTypeLabel(selected.farmType)}` : ""}
+                      </Text>
+                    </View>
                     {canWrite || !liveApi ? (
                       <Pressable
                         accessibilityLabel={t("Add shed")}
-                        onPress={() => {
-                          setNote("");
-                          setError("");
-                          setFarmType(ADD_FARM_ENABLED_FARM_TYPE);
-                          setFlockForm(resetLayerFlockForm());
-                          setShedOpen(true);
-                        }}
+                        onPress={openAddShed}
                         style={{
                           minHeight: 40,
                           flexDirection: "row",
@@ -610,73 +692,111 @@ export default function FarmRecordsScreen() {
                         }}
                       >
                         <Ionicons color="#FFFFFF" name="add" size={18} />
-                        <Text style={{ marginLeft: 4, color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                        <Text
+                          style={{
+                            marginLeft: 4,
+                            color: "#FFFFFF",
+                            fontFamily: "Poppins_600SemiBold",
+                            fontSize: 13,
+                          }}
+                        >
                           {t("Add shed")}
                         </Text>
                       </Pressable>
                     ) : null}
                   </View>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
-                    {selected.sheds.map((shed) => (
-                      <View
-                        key={shed.id}
-                        style={{ width: columns === 3 ? "33.333%" : columns === 2 ? "50%" : "100%", padding: 6 }}
-                      >
-                        <Pressable
-                          onPress={() => openRecordBook(selected, shed.id)}
-                          style={{
-                            borderRadius: 18,
-                            backgroundColor: colors.card,
-                            borderWidth: 1,
-                            borderColor: colors.line,
-                            padding: 14,
-                          }}
-                        >
-                          {liveApi && canDelete ? (
-                            <Pressable
-                              accessibilityLabel={t("Move shed to trash")}
-                              hitSlop={8}
-                              onPress={(event) => {
-                                event.stopPropagation?.();
-                                void moveShedToTrash(selected.name, shed.id, shed.name);
-                              }}
+
+                  {selected.sheds.length === 0 ? (
+                    <EmptyState
+                      description="Add a shed to start daily records for this farm."
+                      icon="home-outline"
+                      title="No sheds yet"
+                      tone="green"
+                    />
+                  ) : (
+                    <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
+                      {selected.sheds.map((shed) => (
+                        <View key={shed.id} style={{ width: shedColWidth, padding: 6 }}>
+                          <Pressable
+                            onPress={() => openRecordBook(selected, shed.id)}
+                            style={{
+                              borderRadius: 18,
+                              backgroundColor: colors.card,
+                              borderWidth: 1,
+                              borderColor: colors.line,
+                              padding: 14,
+                            }}
+                          >
+                            {liveApi && canDelete ? (
+                              <Pressable
+                                accessibilityLabel={t("Move shed to trash")}
+                                hitSlop={8}
+                                onPress={(event) => {
+                                  event.stopPropagation?.();
+                                  void moveShedToTrash(selected.name, shed.id, shed.name);
+                                }}
+                                style={{
+                                  position: "absolute",
+                                  top: 10,
+                                  right: 10,
+                                  width: 34,
+                                  height: 34,
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  borderRadius: 10,
+                                  backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                                  zIndex: 1,
+                                }}
+                              >
+                                <Ionicons color="#B91C1C" name="trash-outline" size={16} />
+                              </Pressable>
+                            ) : null}
+                            <PictureSymbol name="chicken" size={64} />
+                            <Text
                               style={{
-                                position: "absolute",
-                                top: 10,
-                                right: 10,
-                                width: 34,
-                                height: 34,
-                                alignItems: "center",
-                                justifyContent: "center",
-                                borderRadius: 10,
-                                backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
-                                zIndex: 1,
+                                marginTop: 10,
+                                color: colors.primary,
+                                fontFamily: "Poppins_700Bold",
+                                fontSize: 16,
                               }}
                             >
-                              <Ionicons color="#B91C1C" name="trash-outline" size={16} />
-                            </Pressable>
-                          ) : null}
-                          <PictureSymbol name="chicken" size={64} />
-                          <Text style={{ marginTop: 10, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
-                            {shed.name}
-                          </Text>
-                          <Text style={{ marginTop: 4, color: "#15803D", fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>
-                            {n(shed.birds || "0")} {t("Live birds")}
-                          </Text>
-                          <Text style={{ marginTop: 6, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
-                            {t("Open record book")}
-                            {liveApi && selected.farmType
-                              ? ` · ${farmTypeLabel(selected.farmType)} · ${t(recordBookSubtitleKey((selected.farmType as FarmUnitType) || "layer"))}`
-                              : ` · ${n(shed.flockBook?.dailyRecords?.length ?? 0)} ${t("days")}`}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    ))}
-                  </View>
-                </View>
+                              {shed.name}
+                            </Text>
+                            <Text
+                              style={{
+                                marginTop: 4,
+                                color: "#15803D",
+                                fontFamily: "Poppins_600SemiBold",
+                                fontSize: 14,
+                              }}
+                            >
+                              {n(shed.birds || "0")} {t("Live birds")}
+                            </Text>
+                            <Text
+                              style={{
+                                marginTop: 6,
+                                color: colors.muted,
+                                fontFamily: "Poppins_500Medium",
+                                fontSize: 11,
+                              }}
+                            >
+                              {t("Open record book")}
+                              {liveApi && selected.farmType
+                                ? ` · ${farmTypeLabel(selected.farmType)} · ${t(
+                                    recordBookSubtitleKey((selected.farmType as FarmUnitType) || "layer"),
+                                  )}`
+                                : ` · ${n(shed.flockBook?.dailyRecords?.length ?? 0)} ${t("days")}`}
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </>
               ) : null}
 
-              {liveApi &&
+              {showFarmPage &&
+              liveApi &&
               ((trashQuery.data?.items?.length ?? 0) > 0 || (farmTrashQuery.data?.items?.length ?? 0) > 0) ? (
                 <View style={{ marginTop: 28 }}>
                   <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
