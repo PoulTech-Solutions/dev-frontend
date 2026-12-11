@@ -21,7 +21,7 @@ import { formatApiUserMessage } from "../../utils/apiErrors";
 import { formatPaiseAsInr, type CheckoutPricing } from "../../utils/checkoutPricing";
 import { useLanguage } from "../../utils/i18n";
 
-type PayMethod = "upi" | "card" | "netbanking";
+type PayMethod = "upi" | "card" | "netbanking" | "cod";
 
 function CheckoutPortal({ children, visible }: { children: ReactNode; visible: boolean }) {
   if (!visible) return null;
@@ -73,6 +73,7 @@ export type LiveRazorpayCheckout = {
 /**
  * Razorpay checkout sheet: mock UPI/card UI when `live` is omitted;
  * real Checkout.js / native SDK when `live` is set.
+ * With `codOnly`, COD is enabled and online methods stay visible but disabled.
  */
 export function PaymentGatewaySheet({
   visible,
@@ -80,6 +81,7 @@ export function PaymentGatewaySheet({
   subtitle,
   pricing,
   live,
+  codOnly = false,
   onClose,
   onPaid,
 }: {
@@ -88,14 +90,16 @@ export function PaymentGatewaySheet({
   subtitle?: string;
   pricing: CheckoutPricing | null;
   live?: LiveRazorpayCheckout | null;
+  /** Marketplace temporary policy: only Cash on delivery is selectable. */
+  codOnly?: boolean;
   onClose: () => void;
   onPaid: (result: PaymentGatewayResult) => void | Promise<void>;
 }) {
   const { t } = useLanguage();
   const { width, height } = useWindowDimensions();
   const wide = width >= 720;
-  const isLive = Boolean(live?.keyId && live?.orderId);
-  const [method, setMethod] = useState<PayMethod>("upi");
+  const isLive = Boolean(live?.keyId && live?.orderId) && !codOnly;
+  const [method, setMethod] = useState<PayMethod>(codOnly ? "cod" : "upi");
   const [upiId, setUpiId] = useState("");
   const [cardNumber, setCardNumber] = useState("");
   const [cardExpiry, setCardExpiry] = useState("");
@@ -105,14 +109,14 @@ export function PaymentGatewaySheet({
 
   useEffect(() => {
     if (!visible) return;
-    setMethod("upi");
+    setMethod(codOnly ? "cod" : "upi");
     setUpiId("");
     setCardNumber("");
     setCardExpiry("");
     setCardCvv("");
     setPhase("ready");
     setError("");
-  }, [visible]);
+  }, [visible, codOnly]);
 
   if (!pricing) return null;
 
@@ -120,7 +124,8 @@ export function PaymentGatewaySheet({
   const payDisabled =
     phase === "paying" ||
     phase === "success" ||
-    (!isLive &&
+    (method !== "cod" &&
+      !isLive &&
       ((method === "upi" && upiId.trim().length < 3) ||
         (method === "card" &&
           (cardNumber.replace(/\s/g, "").length < 12 ||
@@ -131,6 +136,14 @@ export function PaymentGatewaySheet({
     setPhase("paying");
     setError("");
     try {
+      if (method === "cod") {
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        const paymentId = `cod_${Date.now().toString(36)}`.slice(0, 28);
+        setPhase("success");
+        await onPaid({ paymentId, method: "cod" });
+        setTimeout(() => onClose(), 500);
+        return;
+      }
       if (isLive && live) {
         const paid = await openRazorpayCheckout({
           key: live.keyId,
@@ -173,10 +186,16 @@ export function PaymentGatewaySheet({
     }
   };
 
-  const methods: { id: PayMethod; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-    { id: "upi", label: t("UPI"), icon: "phone-portrait-outline" },
-    { id: "card", label: t("Card"), icon: "card-outline" },
-    { id: "netbanking", label: t("Netbanking"), icon: "business-outline" },
+  const methods: {
+    id: PayMethod;
+    label: string;
+    icon: keyof typeof Ionicons.glyphMap;
+    enabled: boolean;
+  }[] = [
+    { id: "cod", label: t("Cash on delivery"), icon: "cash-outline", enabled: true },
+    { id: "upi", label: t("UPI"), icon: "phone-portrait-outline", enabled: !codOnly },
+    { id: "card", label: t("Card"), icon: "card-outline", enabled: !codOnly },
+    { id: "netbanking", label: t("Netbanking"), icon: "business-outline", enabled: !codOnly },
   ];
 
   return (
@@ -275,12 +294,29 @@ export function PaymentGatewaySheet({
                 </Text>
               </View>
               <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
-                <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 13 }}>{t("Total payable")}</Text>
+                <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 13 }}>
+                  {codOnly || method === "cod" ? t("Amount due on delivery") : t("Total payable")}
+                </Text>
                 <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 13 }}>{amountLabel}</Text>
               </View>
             </View>
 
-            {isLive ? (
+            {codOnly ? (
+              <View
+                style={{
+                  marginTop: 16,
+                  alignSelf: "flex-start",
+                  borderRadius: 6,
+                  backgroundColor: "#DCFCE7",
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                }}
+              >
+                <Text style={{ color: "#14532D", fontFamily: "Poppins_700Bold", fontSize: 10 }}>
+                  {t("COD available now")}
+                </Text>
+              </View>
+            ) : isLive ? (
               <Text style={{ marginTop: 16, color: "#A5B4CB", fontFamily: "Poppins_500Medium", fontSize: 11 }}>
                 {t("Secured by Razorpay")}
               </Text>
@@ -331,12 +367,12 @@ export function PaymentGatewaySheet({
                 <View style={{ paddingVertical: 40, alignItems: "center", gap: 10 }}>
                   <Ionicons color="#15803D" name="checkmark-circle" size={56} />
                   <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {t("Payment successful")}
+                    {method === "cod" ? t("Order placed") : t("Payment successful")}
                   </Text>
                 </View>
               ) : (
                 <>
-                  {!isLive ? (
+                  {codOnly || !isLive ? (
                     <>
                       <Text
                         style={{
@@ -353,10 +389,13 @@ export function PaymentGatewaySheet({
                       <View style={{ gap: 8, marginBottom: 14 }}>
                         {methods.map((item) => {
                           const active = method === item.id;
+                          const disabled = !item.enabled;
                           return (
                             <Pressable
                               key={item.id}
                               accessibilityRole="button"
+                              accessibilityState={{ disabled, selected: active }}
+                              disabled={disabled}
                               onPress={() => setMethod(item.id)}
                               style={{
                                 minHeight: 50,
@@ -366,16 +405,34 @@ export function PaymentGatewaySheet({
                                 borderRadius: 10,
                                 borderWidth: 1.5,
                                 borderColor: active ? "#2B84EA" : "#E2E8F0",
-                                backgroundColor: active ? "#F0F7FF" : "#FFFFFF",
+                                backgroundColor: disabled ? "#F8FAFC" : active ? "#F0F7FF" : "#FFFFFF",
                                 paddingHorizontal: 14,
+                                opacity: disabled ? 0.72 : 1,
                               }}
                             >
-                              <Ionicons color={active ? "#2B84EA" : "#64748B"} name={item.icon} size={20} />
-                              <Text style={{ flex: 1, color: "#0F172A", fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>
-                                {item.label}
-                              </Text>
                               <Ionicons
-                                color={active ? "#2B84EA" : "#CBD5E1"}
+                                color={disabled ? "#94A3B8" : active ? "#2B84EA" : "#64748B"}
+                                name={item.icon}
+                                size={20}
+                              />
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text
+                                  style={{
+                                    color: disabled ? "#94A3B8" : "#0F172A",
+                                    fontFamily: "Poppins_600SemiBold",
+                                    fontSize: 14,
+                                  }}
+                                >
+                                  {item.label}
+                                </Text>
+                                {disabled ? (
+                                  <Text style={{ marginTop: 2, color: "#94A3B8", fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                    {t("Coming soon")}
+                                  </Text>
+                                ) : null}
+                              </View>
+                              <Ionicons
+                                color={disabled ? "#E2E8F0" : active ? "#2B84EA" : "#CBD5E1"}
                                 name={active ? "radio-button-on" : "radio-button-off"}
                                 size={20}
                               />
@@ -384,7 +441,13 @@ export function PaymentGatewaySheet({
                         })}
                       </View>
 
-                      {method === "upi" ? (
+                      {method === "cod" ? (
+                        <Text style={{ marginBottom: 14, color: "#64748B", fontFamily: "Poppins_400Regular", fontSize: 12, lineHeight: 18 }}>
+                          {t("Pay cash to the seller when your order is delivered.")}
+                        </Text>
+                      ) : null}
+
+                      {method === "upi" && !codOnly ? (
                         <View style={{ marginBottom: 14 }}>
                           <Text style={{ marginBottom: 6, color: "#475569", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
                             {t("UPI ID")}
@@ -409,7 +472,7 @@ export function PaymentGatewaySheet({
                         </View>
                       ) : null}
 
-                      {method === "card" ? (
+                      {method === "card" && !codOnly ? (
                         <View style={{ marginBottom: 14, gap: 10 }}>
                           <TextInput
                             keyboardType="number-pad"
@@ -466,7 +529,7 @@ export function PaymentGatewaySheet({
                         </View>
                       ) : null}
 
-                      {method === "netbanking" ? (
+                      {method === "netbanking" && !codOnly ? (
                         <Text style={{ marginBottom: 14, color: "#64748B", fontFamily: "Poppins_400Regular", fontSize: 12 }}>
                           {t("In test mode, netbanking completes with a simulated bank approval — no real bank login.")}
                         </Text>
@@ -503,14 +566,18 @@ export function PaymentGatewaySheet({
                       alignItems: "center",
                       justifyContent: "center",
                       borderRadius: 10,
-                      backgroundColor: payDisabled ? "#94A3B8" : "#2B84EA",
+                      backgroundColor: payDisabled ? "#94A3B8" : method === "cod" ? "#15803D" : "#2B84EA",
                     }}
                   >
                     {phase === "paying" ? (
                       <ActivityIndicator color="#FFFFFF" />
                     ) : (
                       <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 15 }}>
-                        {isLive ? `${t("Pay with Razorpay")} · ${amountLabel}` : `${t("Pay")} ${amountLabel}`}
+                        {method === "cod"
+                          ? `${t("Place COD order")} · ${amountLabel}`
+                          : isLive
+                            ? `${t("Pay with Razorpay")} · ${amountLabel}`
+                            : `${t("Pay")} ${amountLabel}`}
                       </Text>
                     )}
                   </Pressable>
@@ -524,7 +591,9 @@ export function PaymentGatewaySheet({
                       fontSize: 11,
                     }}
                   >
-                    {t("No real money is charged in test mode.")}
+                    {method === "cod"
+                      ? t("Other payment options will be updated soon.")
+                      : t("No real money is charged in test mode.")}
                   </Text>
                 </>
               )}

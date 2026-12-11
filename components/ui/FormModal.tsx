@@ -9,12 +9,15 @@ export function FormModal({
   title,
   onClose,
   children,
+  footer,
   size = "default",
 }: {
   visible: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /** Stays below the scroll area (actions, primary CTAs). */
+  footer?: ReactNode;
   size?: "default" | "large";
 }) {
   const { t } = useLanguage();
@@ -22,7 +25,8 @@ export function FormModal({
   const { height } = useWindowDimensions();
   const large = size === "large";
   const maxWidth = large ? 760 : 460;
-  const maxBodyHeight = Math.min(height * (large ? 0.85 : 0.7), large ? 720 : 420);
+  const footerReserve = footer ? 88 : 0;
+  const maxBodyHeight = Math.min(height * (large ? 0.85 : 0.7), large ? 720 : 420) - footerReserve;
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>
@@ -93,13 +97,25 @@ export function FormModal({
               persistentScrollbar={Platform.OS === "android"}
               showsVerticalScrollIndicator
               style={[
-                { maxHeight: maxBodyHeight },
+                { maxHeight: Math.max(180, maxBodyHeight) },
                 Platform.OS === "web" ? ({ overflowY: "auto" } as object) : null,
               ]}
               contentContainerStyle={{ paddingBottom: 8, paddingRight: 4 }}
             >
               {children}
             </ScrollView>
+            {footer ? (
+              <View
+                style={{
+                  marginTop: 12,
+                  paddingTop: 12,
+                  borderTopWidth: 1,
+                  borderTopColor: colors.line,
+                }}
+              >
+                {footer}
+              </View>
+            ) : null}
           </View>
         </View>
       </View>

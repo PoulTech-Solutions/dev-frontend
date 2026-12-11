@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import {
   clearMarketplaceCart,
+  getBuyerOrder,
   getMarketplaceCart,
   listBuyerOrders,
   marketplaceErrorMessage,
@@ -46,7 +47,7 @@ export type PlacedOrder = {
   id: string;
   userId: string;
   createdAt: string;
-  status: "placed" | "paid" | "confirmed" | "delivered";
+  status: "placed" | "paid" | "cod" | "confirmed" | "delivered";
   deliveryNote: string;
   phone: string;
   items: CartLine[];
@@ -58,7 +59,9 @@ export type PlacedOrder = {
   /** Amount paid (INR, subtotal + tax). */
   total: number;
   paymentId?: string;
-  paymentMethod?: "upi" | "card" | "netbanking";
+  paymentMethod?: "upi" | "card" | "netbanking" | "cod";
+  paymentStatus?: string;
+  checkoutId?: string;
 };
 
 interface CartState {
@@ -85,7 +88,7 @@ interface CartState {
   completeCheckout: (input: {
     checkout: MarketplaceCheckoutDto;
     paymentId: string;
-    paymentMethod: "upi" | "card" | "netbanking";
+    paymentMethod: "upi" | "card" | "netbanking" | "cod";
     orderId?: string;
     signature?: string;
   }) => Promise<PlacedOrder>;
@@ -233,13 +236,39 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   completeCheckout: async ({ checkout, paymentId, paymentMethod, orderId, signature }) => {
-    const order = await verifyMarketplaceCheckout({
+    let order = await verifyMarketplaceCheckout({
       order_id: checkout.order_id,
       razorpay_payment_id: paymentId,
       razorpay_order_id: orderId ?? checkout.razorpay_order_id,
       razorpay_signature: signature,
       payment_method: paymentMethod,
     });
+    // COD never needs capture polling; online pay may lag behind verify/webhook.
+    const isCod =
+      paymentMethod === "cod" || order.payment_method === "cod" || order.status === "cod";
+    if (
+      !isCod &&
+      (order.status === "placed" ||
+        order.status === "pending_payment" ||
+        (order.payment_status && order.payment_status !== "captured"))
+    ) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+        try {
+          const polled = await getBuyerOrder(order.id);
+          order = polled;
+          if (
+            polled.status !== "placed" &&
+            polled.status !== "pending_payment" &&
+            (polled.payment_status == null || polled.payment_status === "captured")
+          ) {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+    }
     const placed = toPlacedOrder(order);
     set({
       lines: [],
