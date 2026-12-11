@@ -10,6 +10,7 @@ import { useAuthStore } from "../../store/useAuthStore";
 import { cartItemCount, cartTotal, useCartStore } from "../../store/useCartStore";
 import { computeGstPricing, formatPaiseAsInr, type CheckoutPricing } from "../../utils/checkoutPricing";
 import { useLanguage } from "../../utils/i18n";
+import { MARKETPLACE_COD_ONLY } from "../../utils/marketplacePayments";
 
 type Props = {
   visible: boolean;
@@ -421,7 +422,7 @@ export function CartSheet({ visible, onClose, defaultPhone = "", onViewOrders }:
                   }}
                 >
                   <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                    {t("Proceed to pay")}
+                    {MARKETPLACE_COD_ONLY ? t("Continue to place order") : t("Proceed to pay")}
                   </Text>
                 </Pressable>
               </View>
@@ -431,25 +432,28 @@ export function CartSheet({ visible, onClose, defaultPhone = "", onViewOrders }:
       </FormModal>
 
       <PaymentGatewaySheet
+        codOnly={MARKETPLACE_COD_ONLY}
         pricing={pricing}
         subtitle={`${n(count)} ${t("items")}`}
         title={t("Marketplace order")}
         visible={payOpen}
         live={
-          checkout && !checkout.mock_mode && checkout.razorpay_key_id && checkout.razorpay_order_id
-            ? {
-                keyId: checkout.razorpay_key_id,
-                orderId: checkout.razorpay_order_id,
-                amountPaise: checkout.total_paise,
-                currency: checkout.currency,
-                description: t("Marketplace order"),
-                prefill: {
-                  name: user?.name,
-                  email: user?.email,
-                  contact: phone.trim() || user?.phone,
-                },
-              }
-            : null
+          MARKETPLACE_COD_ONLY
+            ? null
+            : checkout && !checkout.mock_mode && checkout.razorpay_key_id && checkout.razorpay_order_id
+              ? {
+                  keyId: checkout.razorpay_key_id,
+                  orderId: checkout.razorpay_order_id,
+                  amountPaise: checkout.total_paise,
+                  currency: checkout.currency,
+                  description: t("Marketplace order"),
+                  prefill: {
+                    name: user?.name,
+                    email: user?.email,
+                    contact: phone.trim() || user?.phone,
+                  },
+                }
+              : null
         }
         onClose={() => {
           setPayOpen(false);
@@ -458,6 +462,7 @@ export function CartSheet({ visible, onClose, defaultPhone = "", onViewOrders }:
         onPaid={async (result) => {
           if (!checkout) throw new Error(t("Checkout session expired. Try again."));
           setBusy(true);
+          setMessage(t("Confirming payment…"));
           try {
             const order = await completeCheckout({
               checkout,
@@ -466,9 +471,13 @@ export function CartSheet({ visible, onClose, defaultPhone = "", onViewOrders }:
               orderId: result.orderId,
               signature: result.signature,
             });
+            setMessage("");
             setPlacedId(order.id);
             setCheckout(null);
             setPayOpen(false);
+          } catch (error) {
+            setMessage(marketplaceErrorMessage(error, t("Could not confirm payment.")));
+            throw error;
           } finally {
             setBusy(false);
           }

@@ -45,6 +45,9 @@ export interface MarketplaceCartDto {
 
 export interface MarketplaceCheckoutDto {
   order_id: string;
+  checkout_id?: string | null;
+  order_ids?: string[];
+  payment_status?: string;
   total_paise: number;
   currency: string;
   razorpay_order_id: string;
@@ -84,6 +87,32 @@ export interface MarketplaceOrderDto {
   total: number;
   payment_id: string | null;
   payment_method: string | null;
+  checkout_id?: string | null;
+  seller_user_id?: string | null;
+  payment_status?: string | null;
+}
+
+export interface MarketplaceNotificationDto {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  order_id: string | null;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface MarketplaceSettlementDto {
+  id: string;
+  order_id: string;
+  seller_user_id: string;
+  gross: number;
+  fee: number;
+  net: number;
+  status: string;
+  hold_until: string | null;
+  paid_at: string | null;
+  notes: string | null;
 }
 
 export interface PagedProducts {
@@ -130,15 +159,18 @@ export function toCartLine(dto: MarketplaceCartLineDto): CartLine {
 }
 
 export function toPlacedOrder(dto: MarketplaceOrderDto): PlacedOrder {
-  const status =
-    dto.status === "placed" ||
-    dto.status === "paid" ||
-    dto.status === "confirmed" ||
-    dto.status === "delivered"
-      ? dto.status
-      : dto.status === "pending_payment"
-        ? "placed"
-        : "paid";
+  let status: PlacedOrder["status"] = "paid";
+  if (dto.status === "pending_payment" || dto.status === "placed") status = "placed";
+  else if (dto.status === "cod" || (dto.payment_method === "cod" && dto.status === "paid")) status = "cod";
+  else if (dto.status === "paid") status = "paid";
+  else if (dto.status === "confirmed" || dto.status === "accepted") status = "confirmed";
+  else if (
+    dto.status === "shipped" ||
+    dto.status === "delivered" ||
+    dto.status === "completed"
+  ) {
+    status = "delivered";
+  }
   return {
     id: dto.id,
     userId: dto.user_id,
@@ -164,9 +196,12 @@ export function toPlacedOrder(dto: MarketplaceOrderDto): PlacedOrder {
     paymentMethod:
       dto.payment_method === "upi" ||
       dto.payment_method === "card" ||
-      dto.payment_method === "netbanking"
+      dto.payment_method === "netbanking" ||
+      dto.payment_method === "cod"
         ? dto.payment_method
         : undefined,
+    paymentStatus: dto.payment_status ?? undefined,
+    checkoutId: dto.checkout_id ?? undefined,
   };
 }
 
@@ -233,7 +268,7 @@ export async function verifyMarketplaceCheckout(input: {
   razorpay_payment_id: string;
   razorpay_order_id?: string | null;
   razorpay_signature?: string | null;
-  payment_method?: "upi" | "card" | "netbanking";
+  payment_method?: "upi" | "card" | "netbanking" | "cod";
 }): Promise<MarketplaceOrderDto> {
   const { data } = await api.post<MarketplaceOrderDto>("/marketplace/checkout/verify", {
     order_id: input.order_id,
@@ -252,6 +287,66 @@ export async function listBuyerOrders(params?: {
   const { data } = await api.get<{ items: MarketplaceOrderDto[]; total: number }>("/marketplace/orders", {
     params,
   });
+  return data;
+}
+
+export async function getBuyerOrder(orderId: string): Promise<MarketplaceOrderDto> {
+  const { data } = await api.get<MarketplaceOrderDto>(`/marketplace/orders/${orderId}`);
+  return data;
+}
+
+export async function listSellerOrders(params?: {
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: MarketplaceOrderDto[]; total: number }> {
+  const { data } = await api.get<{ items: MarketplaceOrderDto[]; total: number }>(
+    "/marketplace/seller/orders",
+    { params },
+  );
+  return data;
+}
+
+export async function updateSellerOrderStatus(
+  orderId: string,
+  status: "accepted" | "confirmed" | "shipped" | "delivered",
+): Promise<MarketplaceOrderDto> {
+  const { data } = await api.patch<MarketplaceOrderDto>(`/marketplace/seller/orders/${orderId}/status`, {
+    status,
+  });
+  return data;
+}
+
+export async function listMarketplaceNotifications(params?: {
+  limit?: number;
+  offset?: number;
+  unread_only?: boolean;
+}): Promise<{ items: MarketplaceNotificationDto[]; total: number; unread_count: number }> {
+  const { data } = await api.get<{
+    items: MarketplaceNotificationDto[];
+    total: number;
+    unread_count: number;
+  }>("/marketplace/notifications", { params });
+  return data;
+}
+
+export async function markMarketplaceNotificationRead(
+  notificationId: string,
+): Promise<MarketplaceNotificationDto> {
+  const { data } = await api.post<MarketplaceNotificationDto>(
+    `/marketplace/notifications/${notificationId}/read`,
+  );
+  return data;
+}
+
+export async function listSellerSettlements(params?: {
+  status?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<{ items: MarketplaceSettlementDto[]; total: number }> {
+  const { data } = await api.get<{ items: MarketplaceSettlementDto[]; total: number }>(
+    "/marketplace/seller/settlements",
+    { params },
+  );
   return data;
 }
 
