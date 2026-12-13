@@ -1,3 +1,4 @@
+import { recordClosing } from "./farmRecordCalc";
 import { formatNumber } from "./farmRecordCalc";
 import { isoToSlashDate } from "./dateInput";
 import {
@@ -164,13 +165,15 @@ export function summarizeGroupCells(
   const days = items.length;
   const sumMort = items.reduce((s, r) => s + (r.mortality || 0), 0);
   const sumFeed = items.reduce((s, r) => s + (r.feedKg || 0), 0);
-  const sumFpb = items.reduce((s, r) => s + (r.feedPerBirdG || 0), 0);
+  const fedItems = items.filter((r) => (r.feedPerBirdG || 0) > 0);
+  const sumFpb = fedItems.reduce((s, r) => s + r.feedPerBirdG, 0);
   const sumEggs = items.reduce((s, r) => s + (r.eggNumbers || 0), 0);
   const sumTrays = items.reduce((s, r) => s + (r.eggTrays || 0), 0);
   const sumCulls = items.reduce((s, r) => s + typeNum(r, "culls_removed"), 0);
   const avgLay =
     days > 0 ? items.reduce((s, r) => s + (r.layPercent || 0), 0) / days : 0;
-  const avgFpb = days > 0 ? sumFpb / days : 0;
+  // Same method as the server's week summary: days without feed are left out.
+  const avgFpb = fedItems.length ? sumFpb / fedItems.length : 0;
   const last = items[items.length - 1];
   const first = items[0];
   const dayRange =
@@ -192,7 +195,7 @@ export function summarizeGroupCells(
       continue;
     }
     if (key === "flock") {
-      out[key] = last ? String(last.flockSize) : "—";
+      out[key] = last ? String(recordClosing(last)) : "—";
       continue;
     }
     if (key === "mort") {

@@ -51,6 +51,8 @@ import {
   dayNumberFromHatch,
   formatNumber,
   latestFlockSize,
+  carryForwardFlock,
+  openingForDay,
   nextEntryDate,
   sortRecords,
 } from "../../../utils/farmRecordCalc";
@@ -251,6 +253,14 @@ export default function ShedBookScreen() {
     () => sortRecords(book.dailyRecords).filter((row) => row.dayNumber >= flockBookMinAgeDay),
     [book.dailyRecords, flockBookMinAgeDay],
   );
+
+  // The form's flock size always follows the chosen date.
+  useEffect(() => {
+    if (!entryOpen || !/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) return;
+    const day = dayNumberFromHatch(book.hatchDate || date.trim(), date.trim());
+    const placement = book.henHoused || book.chicksReceived || 0;
+    setFlockSize(String(openingForDay(book.dailyRecords, day, placement) || ""));
+  }, [entryOpen, date, book]);
 
   const goFarmMitra = useCallback(() => {
     router.replace("/(tabs)/(farm)/records" as Href);
@@ -604,7 +614,7 @@ export default function ShedBookScreen() {
       } else {
         const without = book.dailyRecords.filter((item) => item.id !== record.id);
         const phase = resolvePhase(record.dayNumber);
-        const nextBook = { ...book, period: phase.period, dailyRecords: sortRecords([...without, record]) };
+        const nextBook = { ...book, period: phase.period, dailyRecords: carryForwardFlock([...without, record], book.henHoused || book.chicksReceived || 0) };
         const nextShed = { ...shed, flockBook: nextBook };
         const nextFarm = await updateShedInFarm(farm, nextShed);
         setFarm(nextFarm);
@@ -633,7 +643,7 @@ export default function ShedBookScreen() {
         await refresh();
         return;
       }
-      const nextBook = { ...book, dailyRecords: book.dailyRecords.filter((item) => item.id !== record.id) };
+      const nextBook = { ...book, dailyRecords: carryForwardFlock(book.dailyRecords.filter((item) => item.id !== record.id), book.henHoused || book.chicksReceived || 0) };
       const nextShed = { ...shed, flockBook: nextBook };
       const nextFarm = await updateShedInFarm(farm, nextShed);
       setFarm(nextFarm);
@@ -1059,21 +1069,6 @@ export default function ShedBookScreen() {
 
         <ScrollView horizontal showsHorizontalScrollIndicator>
           <View style={{ minWidth: tableWidth }}>
-            <View style={{ flexDirection: "row", borderBottomWidth: 1.5, borderBottomColor: SHEET_COLORS.grid }}>
-              {cols.map((col) => (
-                <GridCell
-                  key={col.key}
-                  align="center"
-                  background={SHEET_COLORS.headerBg}
-                  color={SHEET_COLORS.headerText}
-                  header
-                  width={col.width}
-                >
-                  {col.label}
-                </GridCell>
-              ))}
-            </View>
-
             {groups.map((group) => {
               const open = Boolean(expanded[group.key]);
               return (
@@ -1104,6 +1099,23 @@ export default function ShedBookScreen() {
                       {weekLoadingKey === group.key ? ` · ${t("Loading…")}` : ""}
                     </Text>
                   </Pressable>
+                  {/* Column headings repeat in every open block so they stay in view while scrolling. */}
+                  {open && group.items.length ? (
+                    <View style={{ flexDirection: "row", borderBottomWidth: 1.5, borderBottomColor: SHEET_COLORS.grid }}>
+                      {cols.map((col) => (
+                        <GridCell
+                          key={col.key}
+                          align="center"
+                          background={SHEET_COLORS.headerBg}
+                          color={SHEET_COLORS.headerText}
+                          header
+                          width={col.width}
+                        >
+                          {col.label}
+                        </GridCell>
+                      ))}
+                    </View>
+                  ) : null}
                   {open
                     ? group.items.map((record) => {
                         const node = renderRow(record, cols, rowIndex);
@@ -1617,7 +1629,7 @@ export default function ShedBookScreen() {
         <View style={{ borderRadius: 12, backgroundColor: colors.cardSoft, padding: 12, marginBottom: 12 }}>
           <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11, textTransform: "uppercase" }}>{t("Auto calculated")}</Text>
           <Text style={{ marginTop: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-            {t("Birds left")} {n(Math.max(0, (Number(flockSize) || 0) - (Number(mortality) || 0)))}
+            {t("Birds left")} {n(Math.max(0, (Number(flockSize) || 0) - (Number(mortality) || 0) - (Number(typeFields.culls_removed) || 0)))}
             {" · "}
             {t("Feed/bird (gm)")} {formatNumber(previewFeedPerBird)}
             {showLayingColumns ? ` · ${t("Eggs numbers")} ${n(previewEggs)} · ${t("Percentage %")} ${formatNumber(previewLay)}` : ""}

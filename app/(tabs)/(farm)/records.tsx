@@ -762,16 +762,19 @@ export default function FarmRecordsScreen() {
                             >
                               {shed.name}
                             </Text>
-                            <Text
-                              style={{
-                                marginTop: 4,
-                                color: "#15803D",
-                                fontFamily: "Poppins_600SemiBold",
-                                fontSize: 14,
-                              }}
-                            >
-                              {n(shed.birds || "0")} {t("Live birds")}
-                            </Text>
+                            <View style={{ marginTop: 10, gap: 6 }}>
+                              {[
+                                ["Live birds", shed.birds || "0"],
+                                ["Age", shed.age],
+                                ["Egg count", shed.eggs],
+                                ["Mortality", shed.mortality],
+                              ].map(([label, value]) => (
+                                <View key={label} style={{ flexDirection: "row", justifyContent: "space-between", borderRadius: 10, backgroundColor: colors.cardSoft, paddingHorizontal: 10, paddingVertical: 8 }}>
+                                  <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 13 }}>{t(label)}</Text>
+                                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 13 }}>{value ? n(value) : "—"}</Text>
+                                </View>
+                              ))}
+                            </View>
                             <Text
                               style={{
                                 marginTop: 6,

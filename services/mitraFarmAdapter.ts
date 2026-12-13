@@ -3,6 +3,8 @@ import {
   calcLayPercent,
   dayNumberFromHatch,
   latestFlockSize,
+  carryForwardFlock,
+  recordClosing,
   sortRecords,
 } from "../utils/farmRecordCalc";
 import { resolvePhase } from "../utils/farmRecordPhases";
@@ -156,7 +158,7 @@ export function shedDailyToMitraPayload(
   farmType?: FarmUnitType | string,
 ): Record<string, unknown> {
   const profile = profileForFarmType(farmType);
-  const closing = Math.max(0, record.flockSize - Math.max(0, record.mortality));
+  const closing = recordClosing(record);
   const payload: Record<string, unknown> = {
     age_days: record.dayNumber,
     opening_birds: record.flockSize,
@@ -178,11 +180,14 @@ export function shedDailyToMitraPayload(
 
 export function unitToFlockBook(unit: FarmUnit, daily: MitraDailyRecord[]): ShedFlockBook {
   const hatchDate = unit.hatch_date || new Date().toISOString().slice(0, 10);
-  const records = sortRecords(daily.map((row) => mitraRecordToShedDaily(row, hatchDate, unit.farm_type)));
-  const last = records[records.length - 1];
   const chicks = unit.chicks_received ?? unit.birds_placed ?? 0;
   const transport = unit.transport_mortality ?? 0;
   const hen = unit.birds_placed ?? Math.max(0, chicks - transport);
+  const records = carryForwardFlock(
+    daily.map((row) => mitraRecordToShedDaily(row, hatchDate, unit.farm_type)),
+    hen,
+  );
+  const last = records[records.length - 1];
   return emptyFlockBook({
     hatchDate,
     chicksReceived: chicks,
@@ -259,11 +264,7 @@ export function summarizeUnitsAsPortfolio(units: FarmUnit[], books?: Map<string,
     const book = books?.get(unit.id);
     const birds = book
       ? book.dailyRecords.length
-        ? Math.max(
-            0,
-            book.dailyRecords[book.dailyRecords.length - 1].flockSize -
-              book.dailyRecords[book.dailyRecords.length - 1].mortality,
-          )
+        ? latestFlockSize(book)
         : book.henHoused || book.chicksReceived || unit.birds_placed || 0
       : unit.birds_placed || 0;
     liveBirds += birds;

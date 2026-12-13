@@ -1,7 +1,7 @@
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
 import { DEMO_FLOCKS, DEMO_SELLER_LISTINGS } from "../utils/demoData";
-import { buildDailyRecord, latestFlockSize } from "../utils/farmRecordCalc";
+import { buildDailyRecord, latestFlockSize, recordClosing } from "../utils/farmRecordCalc";
 import pdfSeed from "../utils/farmRecordPdfSeed.json";
 import { emptyFlockBook, type ShedFlockBook } from "../utils/farmRecordTypes";
 
@@ -161,7 +161,7 @@ export function summarizeShed(book: ShedFlockBook, fallbackBirds: string): Pick<
   if (!last) {
     return { birds: fallbackBirds, age: "", eggs: "", mortality: "" };
   }
-  const live = Math.max(0, last.flockSize - last.mortality);
+  const live = recordClosing(last);
   return {
     birds: String(live),
     age: `${last.dayNumber} days`,

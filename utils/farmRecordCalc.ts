@@ -25,8 +25,44 @@ export function calcLayPercent(eggNumbers: number, flockSize: number): number {
   return Math.round((eggNumbers / flockSize) * 10000) / 100;
 }
 
-export function closingFlockSize(openingFlockSize: number, mortality: number): number {
-  return Math.max(0, openingFlockSize - Math.max(0, mortality));
+export function closingFlockSize(openingFlockSize: number, mortality: number, culls = 0): number {
+  return Math.max(0, openingFlockSize - Math.max(0, mortality) - Math.max(0, culls));
+}
+
+export function cullsOf(record: ShedDailyRecord): number {
+  return Number(record.typeData?.culls_removed) || 0;
+}
+
+export function recordClosing(record: ShedDailyRecord): number {
+  return closingFlockSize(record.flockSize, record.mortality, cullsOf(record));
+}
+
+/** Opening flock for an age day: the row's own value, else placement minus earlier losses. */
+export function openingForDay(records: ShedDailyRecord[], dayNumber: number, placement: number): number {
+  const row = records.find((item) => item.dayNumber === dayNumber);
+  if (row) return row.flockSize;
+  return records
+    .filter((item) => item.dayNumber < dayNumber)
+    .reduce((flock, item) => closingFlockSize(flock, item.mortality, cullsOf(item)), placement);
+}
+
+/**
+ * Re-derive every day's opening flock from placement. Needs the complete set of saved days.
+ * Stored flock sizes are snapshots and are ignored.
+ */
+export function carryForwardFlock(records: ShedDailyRecord[], placement: number): ShedDailyRecord[] {
+  if (placement <= 0) return sortRecords(records);
+  let flock = placement;
+  return sortRecords(records).map((record) => {
+    const next: ShedDailyRecord = {
+      ...record,
+      flockSize: flock,
+      feedPerBirdG: record.feedKg > 0 ? calcFeedPerBirdG(record.feedKg, flock) : record.feedPerBirdG,
+      layPercent: record.eggNumbers ? calcLayPercent(record.eggNumbers, flock) : record.layPercent,
+    };
+    flock = recordClosing(next);
+    return next;
+  });
 }
 
 export function sortRecords(records: ShedDailyRecord[]): ShedDailyRecord[] {
@@ -37,7 +73,7 @@ export function latestFlockSize(book: ShedFlockBook): number {
   const sorted = sortRecords(book.dailyRecords);
   const last = sorted[sorted.length - 1];
   if (!last) return book.henHoused || book.chicksReceived || 0;
-  return closingFlockSize(last.flockSize, last.mortality);
+  return recordClosing(last);
 }
 
 function isoDate(date: Date): string {
