@@ -1,6 +1,6 @@
 # Farm Mitra / PoulTech — Full application UAT
 
-**Purpose:** One reusable checklist for the whole app. Copy a run log every time you test (local, Railway, or Vercel). Do not rely on memory.
+**Purpose:** One reusable checklist for the whole app. Copy a run log every time you test (**local Docker / Expo only**). Do not rely on memory.
 
 **Companion docs**
 - Feature inventory (live vs demo): [`FRONTEND_FEATURES_BY_USER_AND_MODULE.md`](./FRONTEND_FEATURES_BY_USER_AND_MODULE.md)
@@ -31,23 +31,23 @@
 
 ---
 
-## Environments
+## Environments (local only)
 
 | Target | Frontend | API |
 |---|---|---|
-| **Live** | https://dev-frontend-alpha.vercel.app | `https://api-production-5160c45e.up.railway.app/api/v1` |
-| **Local** | Expo web (e.g. `http://localhost:8081`) | Your local `/api/v1` or Railway |
+| **Docker UI** | `http://localhost:8088` | `http://localhost:8000/api/v1` (or nginx same-origin `/api/v1`) |
+| **Expo web** | `http://localhost:8081` | `http://localhost:8000/api/v1` |
 
 **Config gates (fail early if wrong)**
 
 | Check | Expected |
 |---|---|
-| FE `EXPO_PUBLIC_API_URL` | API base including `/api/v1` |
-| FE `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Same string as Railway `GOOGLE_CLIENT_ID` |
-| Google Console → JS origins | Includes current FE origin (Vercel and/or localhost) |
-| Railway `CORS_ORIGINS` | Includes current FE origin |
+| FE `EXPO_PUBLIC_API_URL` | `http://localhost:8000/api/v1` (8081) or `/api/v1` (8088 via nginx) |
+| FE `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | Same string as backend `GOOGLE_CLIENT_ID` in `backend/.env` |
+| Google Console → JS origins | Includes `localhost:8081`, `127.0.0.1:8088`, etc. |
+| Backend `CORS_ORIGINS` / `CORS_ORIGINS_DOCKER` | Includes your FE origin |
 | `RAZORPAY_MODE` | `mock` for plan-purchase UAT (live PG UI not wired) |
-| OTP email | Railway SMTP + `EMAIL_INLINE` (or worker) so OTP is sent/logged |
+| OTP email | Mailpit or Brevo in `backend/.env` + Celery worker (or `EMAIL_BACKEND=console` in dev) |
 
 ---
 
@@ -75,7 +75,7 @@ Prefer real email (OTP). Avoid “Use demo” for **LIVE** cases.
 | 0.4 | Login as **ADMIN** / staff (for admin cases) | ☐ |
 | 0.5 | `/me` has permissions + `mitra_purchased` | ☐ |
 | 0.6 | Billing plans exist (Profile shows plans, or seed) | ☐ |
-| 0.7 | Google client IDs match FE ↔ Railway (if testing Google) | ☐ |
+| 0.7 | Google client IDs match FE ↔ backend `.env` (if testing Google) | ☐ |
 
 **Seed plans (if Profile shows “No plans from the server”):**
 
@@ -269,7 +269,7 @@ Minimum set — aim for **~15–25 minutes**:
 ```text
 UAT run — YYYY-MM-DD
 Tester:
-Target: Live Vercel / Local Expo
+Target: Local Docker :8088 / Expo :8081
 FE URL:
 API URL:
 Branch / commit:
@@ -287,7 +287,7 @@ Ship?: Yes / No
 |---|---|
 | Date | |
 | Tester | |
-| Target | Live / Local |
+| Target | Docker :8088 / Expo :8081 |
 | FE URL | |
 | API URL | |
 | Branch / build | |
@@ -303,14 +303,14 @@ Ship?: Yes / No
 **Where is the checklist?**  
 `dev-frontend/docs/UAT_CHECKLIST.md` — reuse this file every time.
 
-**Live URLs?**  
-FE: https://dev-frontend-alpha.vercel.app · API: `https://api-production-5160c45e.up.railway.app/api/v1`
+**Local URLs?**  
+FE: `http://localhost:8088` or `http://localhost:8081` · API: `http://localhost:8000/api/v1`
 
 **How do I test payments today?**  
 `RAZORPAY_MODE=mock` → real owner → Profile → plan → gateway sheet → Admin Payments shows `pay_mock_*`. Marketplace pay is **DEMO** (local orders only).
 
 **Google token rejected?**  
-Railway `GOOGLE_CLIENT_ID` must equal FE `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (web client). JS origin must include the FE URL.
+Backend `GOOGLE_CLIENT_ID` must equal FE `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` (web client). JS origin must include the FE URL.
 
 **What is live vs demo?**  
 See [`FRONTEND_FEATURES_BY_USER_AND_MODULE.md`](./FRONTEND_FEATURES_BY_USER_AND_MODULE.md) Part C / E.

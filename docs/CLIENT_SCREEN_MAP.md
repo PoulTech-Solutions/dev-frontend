@@ -345,7 +345,7 @@ Use these as **Figma page** titles so design and product stay aligned:
 | Item | Detail |
 |---|---|
 | Source | Current Expo app routes under `dev-frontend/app` |
-| Live web | https://dev-frontend-alpha.vercel.app |
+| Local web | `http://localhost:8088` (Docker) or `http://localhost:8081` (Expo) |
 | Update when | New screen or popup ships |
 
 ---

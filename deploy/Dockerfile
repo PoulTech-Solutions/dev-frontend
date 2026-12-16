@@ -1,9 +1,12 @@
 # syntax=docker/dockerfile:1.7
 # Production-like snapshot: expo export + nginx.
-# Fast rebuilds: npm downloads and Metro transforms live in BuildKit cache mounts,
-# so only changed deps / changed source files cost time. Rebuild with:
+#
+# Prerequisites: frontend/.env from .env.example (EXPO_PUBLIC_* baked at build time).
+# Backend API must be reachable for nginx /api proxy (default host.docker.internal:8000).
+#
+# Build/run:
 #   cd frontend/deploy && docker compose --env-file ../.env up -d --build web
-# Day-to-day UI edits: deploy/Dockerfile.dev + docker-compose.dev.yml (no export).
+# Day-to-day UI (no rebuild per save): docker-compose.dev.yml + ../.env
 
 FROM node:22-alpine AS build
 WORKDIR /app

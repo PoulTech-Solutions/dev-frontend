@@ -23,3 +23,7 @@ Thumbs.db
 expo-env.d.ts
 # @end expo-cli
 .vercel
+.vercel/**
+vercel.json
+railway.toml
+railway.json

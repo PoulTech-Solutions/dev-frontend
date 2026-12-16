@@ -16,8 +16,7 @@
 | **Preview (demo)** | Screens look and feel real, but data stays on the phone / browser only. Not shared with other users. Not for real money or real orders yet. |
 | **Not ready** | Not built end-to-end yet, or only partly built. |
 
-**Live product today (web):** https://dev-frontend-alpha.vercel.app  
-**Live server:** connected (Railway). Login, farms, rates, and Farm Mitra billing use this server.
+**Local integrated stack (for real testing):** frontend at `http://localhost:8088` (Docker dev) or `http://localhost:8081` (Expo web) with backend `http://localhost:8000/api/v1` (Docker Compose). Login, farms, rates, and Farm Mitra billing use this local API when mock auth is off.
 
 ---
 
