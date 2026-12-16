@@ -28,6 +28,11 @@ export interface InvoiceData {
   upi?: string;
   invoiceDate: string;
   items: InvoiceItem[];
+  /** Non-GST charges printed as separate lines (hamali / transport). */
+  hamaliInr?: number;
+  transportInr?: number;
+  receivedInr?: number;
+  balanceDueInr?: number;
   /** Present only when this invoice includes GST. */
   gst?: {
     ratePct: number;

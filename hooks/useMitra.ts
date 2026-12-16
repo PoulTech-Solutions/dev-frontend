@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createBillingSale,
+  createBillingCustomer,
+  listBillingCustomers,
+  voidBillingInvoice,
   createExpense,
   createFarmUnit,
   createGstRateSlab,
@@ -14,6 +17,7 @@ import {
   fetchMitraDashboard,
   fetchProfitSummary,
   getBillingSettings,
+  getBillingInventory,
   listBillingSales,
   listExpenses,
   listFarmTypes,
@@ -201,6 +205,27 @@ export function useMitraBilling(unitId: string | null | undefined, enabled = tru
   });
 }
 
+export function useMitraBillingInventory(unitId: string | null | undefined, enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled && Boolean(unitId));
+  return useQuery({
+    queryKey: ["mitra", "billing-inventory", unitId],
+    queryFn: () => getBillingInventory(unitId!),
+    enabled: live && Boolean(unitId),
+    staleTime: 15_000,
+  });
+}
+
+export function useBillingCustomers(search: string, enabled = true) {
+  const live = useLiveMarketApiEnabled(enabled);
+  const q = search.trim();
+  return useQuery({
+    queryKey: ["mitra", "billing-customers", q],
+    queryFn: () => listBillingCustomers({ q: q || undefined, limit: 12 }),
+    enabled: live && q.length >= 2,
+    staleTime: 30_000,
+  });
+}
+
 export function useCreateMitraBilling(unitId: string | null | undefined) {
   const qc = useQueryClient();
   return useMutation({
@@ -210,8 +235,37 @@ export function useCreateMitraBilling(unitId: string | null | undefined) {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["mitra", "billing", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory", unitId] });
       void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "record-book"] });
+    },
+  });
+}
+
+export function useVoidMitraBilling(unitId: string | null | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (invoiceNo: string) => {
+      if (!unitId) throw new Error("Select a farm unit first");
+      return voidBillingInvoice(unitId, invoiceNo);
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "record-book"] });
+    },
+  });
+}
+
+export function useSaveBillingCustomer() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: createBillingCustomer,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-customers"] });
     },
   });
 }

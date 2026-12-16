@@ -47,6 +47,7 @@ import { useSubscriptionStore } from "../../store/useSubscriptionStore";
 import { useThemeStore, type AppAppearance } from "../../store/useThemeStore";
 import { planById } from "../../utils/subscriptionPlans";
 import { LANGUAGE_NAMES, useLanguage } from "../../utils/i18n";
+import { paymentDetailsComplete, paymentFieldsFromUser } from "../../utils/ownerPaymentDetails";
 
 function SettingsCard({
   children,
@@ -317,6 +318,14 @@ export default function ProfileScreen() {
   const [passwordMessage, setPasswordMessage] = useState("");
   const [passwordOk, setPasswordOk] = useState(false);
   const [isChangingPassword, setIsChangingPassword] = useState(false);
+  const [editingPayment, setEditingPayment] = useState(false);
+  const [isSavingPayment, setIsSavingPayment] = useState(false);
+  const [paymentMessage, setPaymentMessage] = useState("");
+  const [payHolder, setPayHolder] = useState("");
+  const [payBank, setPayBank] = useState("");
+  const [payAccount, setPayAccount] = useState("");
+  const [payIfsc, setPayIfsc] = useState("");
+  const [payUpi, setPayUpi] = useState("");
   const passwordsMatch =
     confirmPassword.length > 0 && newPassword.length > 0 && newPassword === confirmPassword;
   const passwordsMismatch =
@@ -386,6 +395,12 @@ export default function ProfileScreen() {
     setDistrict(user?.district ?? "");
     setTehsil(user?.tehsil ?? "");
     setPincode(user?.pincode ?? "");
+    const pay = paymentFieldsFromUser(user);
+    setPayHolder(pay.accountHolder);
+    setPayBank(pay.bankName);
+    setPayAccount(pay.accountNumber);
+    setPayIfsc(pay.ifsc);
+    setPayUpi(pay.upi);
   }, [user]);
 
   const closePasswordModal = () => {
@@ -430,6 +445,50 @@ export default function ProfileScreen() {
       );
     } finally {
       setIsChangingPassword(false);
+    }
+  };
+
+  const savePaymentDetails = async () => {
+    setPaymentMessage("");
+    if (profileLocked || !user?.role) return;
+    if (!payHolder.trim()) {
+      setPaymentMessage("Account holder name is required for invoice payment details.");
+      return;
+    }
+    const hasBank = payBank.trim() && payAccount.trim() && payIfsc.trim();
+    const hasUpi = payUpi.trim();
+    if (!hasUpi && !hasBank) {
+      setPaymentMessage("Add UPI ID, or bank name with account number and IFSC.");
+      return;
+    }
+    setIsSavingPayment(true);
+    try {
+      if (isMockAuthEnabled || user.id.startsWith("mock-")) {
+        setPaymentMessage("Payment details save needs a live account.");
+        return;
+      }
+      const { patchMyProfile } = await import("../../services/authService");
+      const updated = await patchMyProfile({
+        payment_account_holder: payHolder.trim(),
+        payment_bank_name: payBank.trim(),
+        payment_account_number: payAccount.trim(),
+        payment_ifsc: payIfsc.trim(),
+        payment_upi_id: payUpi.trim(),
+      });
+      await setUser({
+        ...updated,
+        photoUri: user.photoUri,
+        role: user.role ?? updated.role,
+        email: updated.email ?? user.email,
+      });
+      setEditingPayment(false);
+      setPaymentMessage("");
+    } catch (error) {
+      setPaymentMessage(
+        formatApiUserMessage(error, t, { fallback: t("Could not save payment details.") }),
+      );
+    } finally {
+      setIsSavingPayment(false);
     }
   };
 
@@ -757,6 +816,98 @@ export default function ProfileScreen() {
               </View>
             ) : null}
           </SettingsCard>
+
+          {user?.role === "poultry_owner" && !profileLocked ? (
+            <SettingsCard tone="amber">
+              <SectionTitle
+                size="sm"
+                title={t("Payment details for invoices")}
+                tone="amber"
+                trailing={
+                  !editingPayment ? (
+                    <Pressable
+                      onPress={() => {
+                        setPaymentMessage("");
+                        setEditingPayment(true);
+                      }}
+                      style={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                    >
+                      <Text style={{ color: colors.accent, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {paymentDetailsComplete(user) ? t("Edit") : t("Add")}
+                      </Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => {
+                        setEditingPayment(false);
+                        const pay = paymentFieldsFromUser(user);
+                        setPayHolder(pay.accountHolder);
+                        setPayBank(pay.bankName);
+                        setPayAccount(pay.accountNumber);
+                        setPayIfsc(pay.ifsc);
+                        setPayUpi(pay.upi);
+                        setPaymentMessage("");
+                      }}
+                      style={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                    >
+                      <Text style={{ color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Cancel")}
+                      </Text>
+                    </Pressable>
+                  )
+                }
+              />
+              <Text style={{ marginBottom: 10, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                {t(
+                  "Used on all Bill Book invoices for your account. Same for every farm and shed. GST invoice is optional and unchanged.",
+                )}
+              </Text>
+              {editingPayment ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <Field label={t("Account holder")} onChangeText={setPayHolder} value={payHolder} />
+                  <Field label={t("Bank name")} onChangeText={setPayBank} value={payBank} />
+                  <Field
+                    keyboardType="phone-pad"
+                    label={t("Account number")}
+                    onChangeText={(v) => setPayAccount(v.replace(/\D/g, "").slice(0, 18))}
+                    value={payAccount}
+                  />
+                  <Field
+                    label={t("IFSC")}
+                    onChangeText={(v) => setPayIfsc(v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11))}
+                    value={payIfsc}
+                  />
+                  <Field label={t("UPI ID (optional)")} onChangeText={setPayUpi} value={payUpi} />
+                </View>
+              ) : (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                  <DetailRow label={t("Account holder")} value={payHolder || "—"} />
+                  <DetailRow label={t("Bank name")} value={payBank || "—"} />
+                  <DetailRow label={t("Account number")} value={payAccount || "—"} />
+                  <DetailRow label={t("IFSC")} value={payIfsc || "—"} />
+                  <DetailRow label={t("UPI ID")} value={payUpi || "—"} />
+                </View>
+              )}
+              {paymentMessage ? (
+                <StatusBanner
+                  message={paymentMessage}
+                  onDismiss={() => setPaymentMessage("")}
+                  style={{ marginTop: 8 }}
+                  variant="error"
+                />
+              ) : null}
+              {editingPayment ? (
+                <View style={{ marginTop: 12, alignSelf: "flex-start", minWidth: 200 }}>
+                  <Button
+                    accessibilityLabel={t("Save payment details")}
+                    label={t("Save payment details")}
+                    loading={isSavingPayment}
+                    onPress={() => void savePaymentDetails()}
+                  />
+                </View>
+              ) : null}
+            </SettingsCard>
+          ) : null}
 
           <View
             style={{

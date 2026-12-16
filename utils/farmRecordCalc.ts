@@ -87,17 +87,62 @@ function addDaysIso(iso: string, days: number): string {
   return isoDate(date);
 }
 
+const CYCLE_DAYS = 714;
+
+export function isPersistedDailyRecord(record: ShedDailyRecord): boolean {
+  if (record.id.startsWith("scaffold-")) return false;
+  if (record.filled === false) return false;
+  return true;
+}
+
+function ageDayToday(hatchDate: string, asOf = new Date()): number {
+  if (!hatchDate.trim()) return 1;
+  const hatch = new Date(`${hatchDate.trim()}T12:00:00`);
+  const ref = new Date(asOf);
+  ref.setHours(12, 0, 0, 0);
+  const diff = Math.round((ref.getTime() - hatch.getTime()) / 86_400_000);
+  return Math.max(1, Math.min(CYCLE_DAYS, diff + 1));
+}
+
+function calendarDateForAgeDay(hatchDate: string, ageDay: number): string {
+  const hatch = hatchDate.trim();
+  if (!hatch) return isoDate(new Date());
+  const date = new Date(`${hatch}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return hatch;
+  date.setDate(date.getDate() + Math.max(0, ageDay - 1));
+  return isoDate(date);
+}
+
 /**
- * Sensible default date for "Add record":
- * - First row → hatch date (Day 1 / Growing), not "today" (avoids jumping to Phase-3).
- * - Later rows → day after the last saved date (continuous book).
+ * Default date for Add record:
+ * - First saved row → flock entry age day (GPD/PPD/HHD milestone).
+ * - Afterwards → calendar day matching **today's flock age** (not day-after-last-save).
  */
-export function nextEntryDate(book: ShedFlockBook): string {
+export function addRecordTargetDate(book: ShedFlockBook, minAgeDay: number): string {
   const hatch = book.hatchDate?.trim();
-  const sorted = sortRecords(book.dailyRecords);
-  if (!sorted.length) return hatch || isoDate(new Date());
-  const last = sorted[sorted.length - 1].date;
-  return addDaysIso(last, 1);
+  if (!hatch) return isoDate(new Date());
+  const hasSaved = book.dailyRecords.some(isPersistedDailyRecord);
+  if (!hasSaved) return calendarDateForAgeDay(hatch, Math.max(1, minAgeDay));
+  const todayAge = ageDayToday(hatch);
+  const targetAge = Math.max(minAgeDay, Math.min(CYCLE_DAYS, todayAge));
+  return calendarDateForAgeDay(hatch, targetAge);
+}
+
+/** Age days in [minAgeDay, targetAgeDay) with no saved daily row. */
+export function missingEntryDaysBefore(book: ShedFlockBook, minAgeDay: number, targetAgeDay: number): number {
+  const saved = new Set(
+    book.dailyRecords.filter(isPersistedDailyRecord).map((record) => record.dayNumber),
+  );
+  let gaps = 0;
+  for (let day = minAgeDay; day < targetAgeDay; day += 1) {
+    if (!saved.has(day)) gaps += 1;
+  }
+  return gaps;
+}
+
+/** @deprecated Use addRecordTargetDate — kept for older callers. */
+export function nextEntryDate(book: ShedFlockBook): string {
+  return addRecordTargetDate(book, 1);
 }
 
 export function buildDailyRecord(input: {

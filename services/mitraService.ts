@@ -51,6 +51,8 @@ export interface RecordBookWeekFooter {
   hhp_percent: number;
   ecm: number;
   cumulative_mortality?: number;
+  total_culls?: number;
+  cumulative_culls?: number;
   hhe_percent?: number | null;
   actual_prod_percent?: number | null;
   std_feed_g: number;
@@ -233,6 +235,10 @@ export interface BillingSale {
   sgst_inr: number | string;
   igst_inr: number | string;
   total_tax_inr: number | string;
+  bill_kind?: string | null;
+  hamali_inr?: number | string;
+  transport_inr?: number | string;
+  voided_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -267,6 +273,25 @@ export interface BillingSaleCreateRequest {
   bill_kind?: "eggs" | "litter" | "culls" | "gunny" | null;
   rate_unit?: string | null;
   seller_gstin?: string | null;
+  hamali_inr?: number;
+  transport_inr?: number;
+  party_contact_phone?: string | null;
+  party_address?: string | null;
+  party_email?: string | null;
+}
+
+export interface UnitBillingInventory {
+  unit_id: string;
+  culls_stock: number;
+  eggs_available: number;
+}
+
+export interface BillingCustomer {
+  id: string;
+  name: string;
+  contact_phone?: string | null;
+  address?: string | null;
+  email?: string | null;
 }
 
 export interface ExpenseItem {
@@ -751,6 +776,31 @@ export async function createBillingSale(
   return data;
 }
 
+export async function getBillingInventory(unitId: string): Promise<UnitBillingInventory> {
+  const { data } = await api.get<UnitBillingInventory>(`/mitra/units/${unitId}/billing-inventory`);
+  return data;
+}
+
+export async function listBillingCustomers(params?: {
+  q?: string;
+  limit?: number;
+}): Promise<{ items: BillingCustomer[]; total: number }> {
+  const { data } = await api.get<{ items: BillingCustomer[]; total: number }>("/mitra/billing-customers", {
+    params,
+  });
+  return data;
+}
+
+export async function createBillingCustomer(body: {
+  name: string;
+  contact_phone?: string | null;
+  address?: string | null;
+  email?: string | null;
+}): Promise<BillingCustomer> {
+  const { data } = await api.post<BillingCustomer>("/mitra/billing-customers", body);
+  return data;
+}
+
 export async function updateBillingSale(
   unitId: string,
   saleId: string,
@@ -762,6 +812,16 @@ export async function updateBillingSale(
 
 export async function deleteBillingSale(unitId: string, saleId: string): Promise<void> {
   await api.delete(`/mitra/units/${unitId}/billing/${saleId}`);
+}
+
+export async function voidBillingInvoice(
+  unitId: string,
+  invoiceNo: string,
+): Promise<BillingSaleListResponse> {
+  const { data } = await api.post<BillingSaleListResponse>(`/mitra/units/${unitId}/billing/void`, {
+    invoice_no: invoiceNo,
+  });
+  return data;
 }
 
 export async function listExpenses(

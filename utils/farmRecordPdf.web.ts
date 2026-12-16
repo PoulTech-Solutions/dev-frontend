@@ -12,6 +12,7 @@ import {
   type SheetColumn,
 } from "./farmRecordSheet";
 import type { ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
+import { flockRecordPdfFilename, type FlockRecordPdfNames } from "./flockRecordPdfFilename";
 import { profileDisplayCell } from "./mitraDailyProfiles";
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -205,10 +206,10 @@ function dataUriToFile(dataUri: string, filename: string): File {
   return new File([bytes], filename, { type: mime });
 }
 
-export async function shareFarmRecordPdf(uri: string, _title: string): Promise<void> {
+export async function shareFarmRecordPdf(uri: string, names: FlockRecordPdfNames): Promise<void> {
   const link = document.createElement("a");
   link.href = uri;
-  link.download = "farm-mitra-shed-record.pdf";
+  link.download = flockRecordPdfFilename(names.farmName, names.shedName);
   link.click();
 }
 
@@ -221,8 +222,9 @@ export async function shareFarmRecordPdf(uri: string, _title: string): Promise<v
 export async function shareFarmRecordOnWhatsApp(
   uri: string,
   message: string,
+  names: FlockRecordPdfNames,
 ): Promise<FarmRecordShareResult> {
-  const filename = "farm-mitra-shed-record.pdf";
+  const filename = flockRecordPdfFilename(names.farmName, names.shedName);
   let file: File | null = null;
   try {
     file = dataUriToFile(uri, filename);
@@ -252,7 +254,7 @@ export async function shareFarmRecordOnWhatsApp(
     }
   }
 
-  await shareFarmRecordPdf(uri, "Farm Mitra record");
+  await shareFarmRecordPdf(uri, names);
   await new Promise((resolve) => setTimeout(resolve, 350));
   const encoded = encodeURIComponent(message);
   window.open(`https://wa.me/?text=${encoded}`, "_blank", "noopener,noreferrer");

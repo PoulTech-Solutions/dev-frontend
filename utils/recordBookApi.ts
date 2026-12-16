@@ -1,9 +1,53 @@
-import type { RecordBookResponse } from "../services/mitraService";
+import {
+  getRecordBook,
+  getRecordBookByUnit,
+  type RecordBookQuery,
+  type RecordBookResponse,
+} from "../services/mitraService";
 import type { LayerPeriod, ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
 import { calcFeedPerBirdG, calcLayPercent, sortRecords } from "./farmRecordCalc";
 
 export const RECORD_BOOK_CYCLE_DAYS = 714;
 export const RECORD_BOOK_CYCLE_WEEKS = 102;
+/** Must match backend `RECORD_BOOK_MAX_DAY_SPAN` (mitra/record_book.py). */
+export const RECORD_BOOK_MAX_DAY_SPAN = 35;
+
+async function getRecordBookSlice(
+  farmId: string | null | undefined,
+  unitId: string,
+  query: RecordBookQuery,
+): Promise<RecordBookResponse> {
+  if (farmId) return getRecordBook(farmId, unitId, query);
+  return getRecordBookByUnit(unitId, query);
+}
+
+/** Full 714-day scaffold from flock entry age through cycle end (for PDF export). */
+export async function fetchFullRecordBook(
+  farmId: string | null | undefined,
+  unitId: string,
+  startAgeDay: number,
+  endAgeDay = RECORD_BOOK_CYCLE_DAYS,
+): Promise<RecordBookResponse> {
+  const dayFrom = Math.max(1, Math.min(startAgeDay, endAgeDay));
+  let merged: RecordBookResponse | null = null;
+  for (let from = dayFrom; from <= endAgeDay; from += RECORD_BOOK_MAX_DAY_SPAN) {
+    const to = Math.min(from + RECORD_BOOK_MAX_DAY_SPAN - 1, endAgeDay);
+    const slice = await getRecordBookSlice(farmId, unitId, {
+      include_days: true,
+      include_weeks: false,
+      day_from: from,
+      day_to: to,
+    });
+    merged = mergeRecordBookMeta(merged, slice);
+  }
+  const weekMeta = await getRecordBookSlice(farmId, unitId, {
+    include_days: false,
+    include_weeks: true,
+    day_from: dayFrom,
+    day_to: endAgeDay,
+  });
+  return mergeRecordBookMeta(merged, weekMeta)!;
+}
 
 function layerPeriod(phaseId: string): LayerPeriod {
   return phaseId === "growing" ? "growing" : "laying";
@@ -124,11 +168,17 @@ export function weekFooterSummaryLine(
     `Week ${weekNo}`,
     `Flock ${f.ending_flock}`,
     `Mortality ${f.total_mortality}`,
+    `Culls ${f.total_culls ?? 0}`,
     `Feed ${f.total_feed_kg}`,
     `Feed/bird ${f.avg_feed_per_bird_g} g`,
     `Std feed ${f.std_feed_g} g`,
   ];
-  if (weekNo === 1) parts.push(`ECM ${Math.round(f.ecm)}`);
-  else parts.push(`Cum mort ${f.cumulative_mortality ?? 0}`);
+  if (weekNo === 1) {
+    parts.push(`ECM ${Math.round(f.ecm)}`);
+    parts.push(`Cum culls ${f.cumulative_culls ?? 0}`);
+  } else {
+    parts.push(`Cum mort ${f.cumulative_mortality ?? 0}`);
+    parts.push(`Cum culls ${f.cumulative_culls ?? 0}`);
+  }
   return parts.join(" · ");
 }

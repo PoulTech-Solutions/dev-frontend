@@ -28,6 +28,16 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
     )
     .join("");
   const total = data.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+  const hamali = data.hamaliInr ?? 0;
+  const transport = data.transportInr ?? 0;
+  const addonsTotal = hamali + transport;
+  const addonRows =
+    hamali > 0 || transport > 0
+      ? [
+          hamali > 0 ? `<tr><td class="col-num"></td><td class="col-item">Hamali</td><td class="col-qty"></td><td class="col-amt"></td><td class="col-amt">${money(hamali)}</td></tr>` : "",
+          transport > 0 ? `<tr><td class="col-num"></td><td class="col-item">Transport</td><td class="col-qty"></td><td class="col-amt"></td><td class="col-amt">${money(transport)}</td></tr>` : "",
+        ].join("")
+      : "";
   const businessName = (data.businessName?.trim() || data.sellerName).trim();
   const ownerName = data.sellerName.trim();
   const sellerContact = [data.sellerPhone, data.sellerEmail]
@@ -152,7 +162,7 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
                 <th class="col-amt">Amount</th>
               </tr>
             </thead>
-            <tbody>${rows}</tbody>
+            <tbody>${rows}${addonRows}</tbody>
           </table>
           <section class="totals">
             <div><span>Subtotal</span><strong>${money(data.gst?.taxable ?? total)}</strong></div>
@@ -164,7 +174,13 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
             <div><span>GST ${data.gst.ratePct}%</span><strong>${money(data.gst.totalTax)}</strong></div>`
                 : ""
             }
-            <div class="grand"><span>Total due</span><span>${money(data.gst?.grand ?? total)}</span></div>
+            <div class="grand"><span>Total due</span><span>${money(data.gst?.grand ?? total + addonsTotal)}</span></div>
+            ${
+              data.balanceDueInr != null && data.balanceDueInr > 0
+                ? `<div><span>Received</span><strong>${money(data.receivedInr ?? 0)}</strong></div>
+            <div><span>Balance due</span><strong>${money(data.balanceDueInr)}</strong></div>`
+                : ""
+            }
           </section>
           <section class="bottom">
             ${

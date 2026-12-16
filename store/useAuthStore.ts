@@ -24,6 +24,12 @@ export interface AuthUser {
   mitraPurchased?: boolean;
   isProfileComplete?: boolean;
   mustVerifyEmail?: boolean;
+  paymentAccountHolder?: string;
+  paymentBankName?: string;
+  paymentAccountNumber?: string;
+  paymentIfsc?: string;
+  paymentUpiId?: string;
+  paymentDetailsComplete?: boolean;
 }
 
 export type SelfSelectedRole = Exclude<UserRole, "admin">;

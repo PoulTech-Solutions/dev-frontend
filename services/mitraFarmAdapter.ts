@@ -21,10 +21,14 @@ import {
   type ShedFlockBook,
 } from "../utils/farmRecordTypes";
 import type { FarmPortfolioSummary, SavedFarm, SavedShed } from "./localRecords";
+import { generateFarmRecordPdf, shareFarmRecordPdf } from "../utils/farmRecordPdf";
 import {
+  ageDayFromHatch,
   dayRangeForWeek,
+  fetchFullRecordBook,
   flockBookFromRecordBook,
   mergeRecordBookMeta,
+  RECORD_BOOK_CYCLE_DAYS,
   weekNoFromAgeDay,
 } from "../utils/recordBookApi";
 import { recordBookStartAgeDay } from "../utils/layerFlockSetup";
@@ -301,21 +305,26 @@ export async function loadMitraFarmShed(
   if (unit.hatch_date && unit.farm_type === "layer") {
     try {
       const startAge = recordBookStartAgeDay(unit);
-      const weekNo = weekNoFromAgeDay(startAge);
-      const { day_from, day_to } = dayRangeForWeek(weekNo);
+      const entryWeek = weekNoFromAgeDay(startAge);
+      const todayWeek = weekNoFromAgeDay(ageDayFromHatch(unit.hatch_date!));
+      const weeksToLoad = new Set<number>([entryWeek]);
+      if (todayWeek >= entryWeek) weeksToLoad.add(todayWeek);
       recordBook = await getRecordBook(unit.farm_id, unitId, {
         include_days: false,
         include_weeks: true,
         day_from: 1,
         day_to: 7,
       });
-      const weekSlice = await getRecordBook(unit.farm_id, unitId, {
-        include_days: true,
-        include_weeks: false,
-        day_from,
-        day_to,
-      });
-      recordBook = mergeRecordBookMeta(recordBook, weekSlice);
+      for (const weekNo of weeksToLoad) {
+        const { day_from, day_to } = dayRangeForWeek(weekNo);
+        const weekSlice = await getRecordBook(unit.farm_id, unitId, {
+          include_days: true,
+          include_weeks: false,
+          day_from,
+          day_to,
+        });
+        recordBook = mergeRecordBookMeta(recordBook, weekSlice);
+      }
       flockBook = flockBookFromRecordBook(recordBook, fallbackBook);
       flockBook.hatcheryBatches = fallbackBook.hatcheryBatches;
     } catch {
@@ -534,4 +543,38 @@ export function apiHatcheryBatchToLocal(batch: HatcheryBatch): LocalHatcheryBatc
   }
   if (batch.batch_code && !local.batchCode) local.batchCode = batch.batch_code;
   return local;
+}
+
+/** Full flock record book for PDF (entry week through week 102; includes scaffold rows). */
+export async function buildExportFlockBook(unit: FarmUnit): Promise<ShedFlockBook> {
+  const dailyFallback = await listAllDailyRecords(unit.id);
+  const fallbackBook = unitToFlockBook(unit, dailyFallback);
+  if (!unit.hatch_date || unit.farm_type !== "layer") {
+    return fallbackBook;
+  }
+  const startAge = recordBookStartAgeDay(unit);
+  try {
+    const recordBook = await fetchFullRecordBook(unit.farm_id, unit.id, startAge, RECORD_BOOK_CYCLE_DAYS);
+    return flockBookFromRecordBook(recordBook, fallbackBook);
+  } catch {
+    return fallbackBook;
+  }
+}
+
+/** Export full flock-book PDF for a shed (including while it is in Trash). */
+export async function exportMitraUnitFlockRecord(unit: FarmUnit, farmName?: string | null): Promise<void> {
+  const book = await buildExportFlockBook(unit);
+  const farmLabel = farmName?.trim() || "Farm";
+  const place = [unit.village_city, unit.district, unit.state].filter(Boolean).join(", ") || undefined;
+  const uri = await generateFarmRecordPdf({
+    farmName: farmLabel,
+    shedName: unit.name,
+    place,
+    book,
+  });
+  await shareFarmRecordPdf(uri, {
+    farmName: farmLabel,
+    shedName: unit.name,
+    dialogTitle: `${unit.name} record book`,
+  });
 }

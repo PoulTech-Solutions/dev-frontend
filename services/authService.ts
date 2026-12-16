@@ -196,9 +196,26 @@ export async function patchMyProfile(body: {
   pincode?: string;
   region?: string;
   preferred_language?: string;
+  payment_account_holder?: string;
+  payment_bank_name?: string;
+  payment_account_number?: string;
+  payment_ifsc?: string;
+  payment_upi_id?: string;
 }): Promise<AuthUser> {
   const payload: Record<string, string> = {};
+  const paymentKeys = new Set([
+    "payment_account_holder",
+    "payment_bank_name",
+    "payment_account_number",
+    "payment_ifsc",
+    "payment_upi_id",
+  ]);
   for (const [key, value] of Object.entries(body)) {
+    if (value === undefined) continue;
+    if (paymentKeys.has(key)) {
+      payload[key] = typeof value === "string" ? value.trim() : "";
+      continue;
+    }
     if (typeof value === "string" && value.trim()) payload[key] = value.trim();
   }
   const { data } = await api.patch<Record<string, unknown>>("/me/profile", payload);

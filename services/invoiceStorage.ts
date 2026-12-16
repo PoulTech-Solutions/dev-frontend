@@ -11,6 +11,9 @@ export interface InvoiceRecord extends InvoiceData {
   createdAt: string;
   total: number;
   pdfUri?: string;
+  /** Live API shed for void / stock refresh. */
+  unitId?: string;
+  voided?: boolean;
 }
 
 function isInvoiceRecord(value: unknown): value is InvoiceRecord {

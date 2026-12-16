@@ -1,4 +1,5 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect } from "@react-navigation/native";
 import { useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -8,7 +9,7 @@ import { DateField } from "../../../components/ui/DateField";
 import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
-import { StatusBanner } from "../../../components/ui/StatusBanner";
+import { StatusBanner, type StatusBannerVariant } from "../../../components/ui/StatusBanner";
 import { useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { loadFarmShed, updateShedInFarm, type SavedFarm, type SavedShed } from "../../../services/localRecords";
@@ -19,6 +20,8 @@ import {
   removeMitraDailyEntry,
   saveMitraDailyEntry,
   saveMitraFlockSetup,
+  buildExportFlockBook,
+  unitToFlockBook,
 } from "../../../services/mitraFarmAdapter";
 import {
   createHatcheryBatch,
@@ -32,13 +35,13 @@ import {
 } from "../../../services/mitraService";
 import {
   ageDayFromHatch,
-  calendarDateForAgeDay,
   dayRangeForWeek,
   flockBookFromRecordBook,
   mergeRecordBookMeta,
   weekNoFromAgeDay,
 } from "../../../utils/recordBookApi";
 import { minRecordBookAgeDay, recordBookStartAgeDay } from "../../../utils/layerFlockSetup";
+import { useMitraBillingInventory } from "../../../hooks/useMitra";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { formatApiUserMessage } from "../../../utils/apiErrors";
@@ -52,8 +55,10 @@ import {
   formatNumber,
   latestFlockSize,
   carryForwardFlock,
+  addRecordTargetDate,
+  isPersistedDailyRecord,
+  missingEntryDaysBefore,
   openingForDay,
-  nextEntryDate,
   sortRecords,
 } from "../../../utils/farmRecordCalc";
 import {
@@ -81,6 +86,7 @@ import {
   type LayerPeriod,
   type LocalHatcheryBatch,
   type ShedDailyRecord,
+  type ShedFlockBook,
 } from "../../../utils/farmRecordTypes";
 import {
   farmTypeRecordLabel,
@@ -192,8 +198,10 @@ export default function ShedBookScreen() {
   const { t, n } = useLanguage();
   const userId = useAuthStore((state) => state.user?.id);
   const liveApi = useLiveMarketApiEnabled();
+  const queryClient = useQueryClient();
   // Live Mitra: shedId is the unit id; farmId is the parent farm.
   const unitId = params.shedId || params.farmId || "";
+  const billingInventory = useMitraBillingInventory(liveApi ? unitId : null);
   const [farm, setFarm] = useState<SavedFarm | null>(null);
   const [shed, setShed] = useState<SavedShed | null>(null);
   const [entryOpen, setEntryOpen] = useState(false);
@@ -201,6 +209,8 @@ export default function ShedBookScreen() {
   const [editing, setEditing] = useState<ShedDailyRecord | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [bannerVariant, setBannerVariant] = useState<StatusBannerVariant>("error");
+  const [entryGapHint, setEntryGapHint] = useState("");
   const [collapseMode, setCollapseMode] = useState<CollapseMode>("week");
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   /** Whole phase sheet open/minimized (Growing 1–17, Pre-Layer 18–34, …). */
@@ -254,6 +264,34 @@ export default function ShedBookScreen() {
     [book.dailyRecords, flockBookMinAgeDay],
   );
 
+  const flockSetupDisplay = useMemo(() => {
+    if (liveApi && recordBook) {
+      return {
+        hatchDate: recordBook.hatch_date ? isoToSlashDate(recordBook.hatch_date) : "—",
+        chicksReceived: recordBook.chicks_received ?? 0,
+        transportMortality: recordBook.transport_mortality ?? 0,
+        henHoused: recordBook.hen_housed,
+        proprietor: recordBook.proprietor?.trim() || "—",
+        liveBirds: recordBook.live_birds,
+      };
+    }
+    return {
+      hatchDate: book.hatchDate ? isoToSlashDate(book.hatchDate) : book.hatchDate || "—",
+      chicksReceived: book.chicksReceived,
+      transportMortality: book.transportMortality ?? 0,
+      henHoused: book.henHoused,
+      proprietor: book.proprietor?.trim() || "—",
+      liveBirds: latestFlockSize(book),
+    };
+  }, [liveApi, recordBook, book]);
+
+  const resolveExportBook = useCallback(async (): Promise<ShedFlockBook> => {
+    if (liveApi && mitraUnit && unitId) {
+      return buildExportFlockBook(mitraUnit);
+    }
+    return book;
+  }, [liveApi, mitraUnit, unitId, book]);
+
   // The form's flock size always follows the chosen date.
   useEffect(() => {
     if (!entryOpen || !/^\d{4}-\d{2}-\d{2}$/.test(date.trim())) return;
@@ -275,6 +313,14 @@ export default function ShedBookScreen() {
       const sub = BackHandler.addEventListener("hardwareBackPress", onBack);
       return () => sub.remove();
     }, [goFarmMitra]),
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (liveApi && unitId) {
+        void queryClient.invalidateQueries({ queryKey: ["mitra", "billing-inventory", unitId] });
+      }
+    }, [liveApi, unitId, queryClient]),
   );
 
   const refresh = async () => {
@@ -299,6 +345,7 @@ export default function ShedBookScreen() {
         } else {
           setLoadedWeeks(new Set());
         }
+        void queryClient.invalidateQueries({ queryKey: ["mitra", "billing-inventory", params.shedId] });
         return;
       }
       const found = await loadFarmShed(userId, params.farmId, params.shedId);
@@ -473,12 +520,24 @@ export default function ShedBookScreen() {
   };
 
   const openAddEntry = () => {
-    const opening = latestFlockSize(book);
-    // First row: entry milestone day (GPD/PPD/HHD) or hatch Day 1. Later rows continue from last saved day.
-    const nextDate =
-      records.length > 0
-        ? nextEntryDate({ ...book, dailyRecords: records })
-        : calendarDateForAgeDay(book.hatchDate, flockBookMinAgeDay);
+    const nextDate = addRecordTargetDate(book, flockBookMinAgeDay);
+    const targetAge = dayNumberFromHatch(book.hatchDate || nextDate, nextDate);
+    const gaps = missingEntryDaysBefore(book, flockBookMinAgeDay, targetAge);
+    setEntryGapHint(
+      gaps > 0
+        ? `${n(gaps)} ${t("earlier day(s) have no entry yet. You can still add today's record.")}`
+        : "",
+    );
+    const existing = records.find((row) => row.date === nextDate && isPersistedDailyRecord(row));
+    if (existing) {
+      openEditEntry(existing);
+      return;
+    }
+    const opening = openingForDay(
+      book.dailyRecords,
+      targetAge,
+      book.henHoused || book.chicksReceived || 0,
+    );
     setEditing(null);
     setDate(nextDate);
     syncPeriodFromDate(nextDate);
@@ -496,6 +555,7 @@ export default function ShedBookScreen() {
 
   const openEditEntry = (record: ShedDailyRecord) => {
     if (dailyProfile === "layer_like" && record.dayNumber < flockBookMinAgeDay) return;
+    setEntryGapHint("");
     setEditing(record);
     setPeriod(record.period);
     setDate(record.date);
@@ -657,15 +717,17 @@ export default function ShedBookScreen() {
     if (!farm || !shed) return;
     setBusy(true);
     try {
+      const exportBook = await resolveExportBook();
       const uri = await generateFarmRecordPdf({
         farmName: farm.name,
         shedName: shed.name,
         place: farm.place,
-        book,
+        book: exportBook,
       });
       const result = await shareFarmRecordOnWhatsApp(
         uri,
         `Farm Mitra record · ${farm.name} / ${shed.name}\nHatch: ${book.hatchDate} · Records: ${records.length}`,
+        { farmName: farm.name, shedName: shed.name },
       );
       if (result.mode === "download") {
         setMessage(
@@ -686,13 +748,31 @@ export default function ShedBookScreen() {
     if (!farm || !shed) return;
     setBusy(true);
     try {
+      const exportBook = await resolveExportBook();
+      await handleOpenPdfConfirmed(exportBook);
+    } catch (error) {
+      console.error("Could not open shed record PDF.", error);
+      setBannerVariant("error");
+      Alert.alert(t("Unable to open PDF"), formatApiUserMessage(error, t, { fallback: t("Please try again.") }));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenPdfConfirmed = async (exportBook: ShedFlockBook) => {
+    if (!farm || !shed) return;
+    try {
       const uri = await generateFarmRecordPdf({
         farmName: farm.name,
         shedName: shed.name,
         place: farm.place,
-        book,
+        book: exportBook,
       });
-      await shareFarmRecordPdf(uri, `${shed.name} record book`);
+      await shareFarmRecordPdf(uri, {
+        farmName: farm.name,
+        shedName: shed.name,
+        dialogTitle: `${shed.name} record book`,
+      });
     } catch (error) {
       console.error("Could not open shed record PDF.", error);
       Alert.alert(t("Unable to open PDF"), formatApiUserMessage(error, t, { fallback: t("Please try again.") }));
@@ -1013,7 +1093,7 @@ export default function ShedBookScreen() {
               ) : null}
             </View>
             <Pressable
-              accessibilityLabel={open ? t("Close sheet") : t("Open sheet")}
+              accessibilityLabel={open ? t("Collapse section") : t("Expand section")}
               accessibilityRole="button"
               accessibilityState={{ expanded: open }}
               hitSlop={6}
@@ -1132,18 +1212,27 @@ export default function ShedBookScreen() {
                         if (!week) return null;
                         const footer = week.footer;
                         const showLayStd = weekNo >= 18;
-                        const lastMetric =
+                        const totalCulls = footer.total_culls ?? 0;
+                        const cumCulls = footer.cumulative_culls ?? 0;
+                        const tailMetrics =
                           weekNo === 1
-                            ? `ECM ${n(footer.ecm)}`
-                            : `${t("Cum mort")} ${n(footer.cumulative_mortality ?? 0)}`;
+                            ? [
+                                `ECM ${n(footer.ecm)}`,
+                                `${t("Cum culls")} ${n(cumCulls)}`,
+                              ]
+                            : [
+                                `${t("Cum mort")} ${n(footer.cumulative_mortality ?? 0)}`,
+                                `${t("Cum culls")} ${n(cumCulls)}`,
+                              ];
                         const line = [
                           `${t("Week")} ${weekNo}`,
                           `${t("Flock")} ${n(footer.ending_flock)}`,
                           `${t("Mortality")} ${n(footer.total_mortality)}`,
+                          `${t("Culls")} ${n(totalCulls)}`,
                           `${t("Feed")} ${formatNumber(footer.total_feed_kg, 2)}`,
                           `${t("Feed/bird")} ${formatNumber(footer.avg_feed_per_bird_g, 2)} g`,
                           `${t("Std feed")} ${formatNumber(footer.std_feed_g, 1)} g`,
-                          lastMetric,
+                          ...tailMetrics,
                         ].join(" · ");
                         const actualText =
                           footer.actual_prod_percent != null
@@ -1289,7 +1378,7 @@ export default function ShedBookScreen() {
               message={message}
               onDismiss={() => setMessage("")}
               style={{ marginBottom: 12 }}
-              variant="error"
+              variant={bannerVariant}
             />
           ) : null}
 
@@ -1304,12 +1393,12 @@ export default function ShedBookScreen() {
             </View>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
               {[
-                ["Hatch date", book.hatchDate || "—"],
-                ["Chicks received", n(book.chicksReceived)],
-                ["Transport mortality", n(book.transportMortality ?? 0)],
-                ["Hen housed", n(book.henHoused)],
-                ["Proprietor", book.proprietor || "—"],
-                ["Live birds", n(recordBook?.live_birds ?? latestFlockSize(book))],
+                ["Hatch date", flockSetupDisplay.hatchDate],
+                ["Chicks received", n(flockSetupDisplay.chicksReceived)],
+                ["Transport mortality", n(flockSetupDisplay.transportMortality)],
+                ["Hen housed", n(flockSetupDisplay.henHoused)],
+                ["Proprietor", flockSetupDisplay.proprietor],
+                ["Live birds", n(flockSetupDisplay.liveBirds)],
               ].map(([label, value]) => (
                 <View key={label} style={{ minWidth: "45%", flexGrow: 1 }}>
                   <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 10, textTransform: "uppercase" }}>{t(label)}</Text>
@@ -1318,6 +1407,28 @@ export default function ShedBookScreen() {
               ))}
             </View>
           </View>
+
+          {liveApi && !isHatchery ? (
+            <View style={{ borderWidth: 1, borderColor: colors.line, borderRadius: 16, backgroundColor: colors.promoBg, padding: 14, marginBottom: 14 }}>
+              <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14, textTransform: "uppercase", marginBottom: 10 }}>
+                {t("Available stock")}
+              </Text>
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 10 }}>
+                <View style={{ minWidth: "45%", flexGrow: 1 }}>
+                  <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 10, textTransform: "uppercase" }}>{t("Avail eggs")}</Text>
+                  <Text style={{ marginTop: 2, color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 13 }}>
+                    {billingInventory.isLoading ? "…" : n(billingInventory.data?.eggs_available ?? 0)}
+                  </Text>
+                </View>
+                <View style={{ minWidth: "45%", flexGrow: 1 }}>
+                  <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 10, textTransform: "uppercase" }}>{t("Culls stock")}</Text>
+                  <Text style={{ marginTop: 2, color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 13 }}>
+                    {billingInventory.isLoading ? "…" : n(billingInventory.data?.culls_stock ?? 0)}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : null}
 
           {!isHatchery ? (
           <>
@@ -1347,7 +1458,11 @@ export default function ShedBookScreen() {
             <Pressable onPress={expandAll} style={{ minHeight: 36, justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: colors.line, paddingHorizontal: 10 }}>
               <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>{t("Open all")}</Text>
             </Pressable>
-            <Pressable onPress={() => void handleOpenPdf()} style={{ minHeight: 36, justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 10 }}>
+            <Pressable
+              disabled={busy}
+              onPress={() => void handleOpenPdf()}
+              style={{ minHeight: 36, justifyContent: "center", borderRadius: 10, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card, paddingHorizontal: 10 }}
+            >
               <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>{t("Open PDF")}</Text>
             </Pressable>
             <Pressable onPress={openAddEntry} style={{ minHeight: 36, flexDirection: "row", alignItems: "center", borderRadius: 10, backgroundColor: colors.accent, paddingHorizontal: 12 }}>
@@ -1561,7 +1676,10 @@ export default function ShedBookScreen() {
         </Pressable>
       </FormModal>
 
-      <FormModal onClose={() => setEntryOpen(false)} size="large" title={editing ? "Edit daily record" : "Add daily record"} visible={entryOpen}>
+      <FormModal onClose={() => { setEntryOpen(false); setEntryGapHint(""); }} size="large" title={editing ? "Edit daily record" : "Add daily record"} visible={entryOpen}>
+        {entryGapHint ? (
+          <StatusBanner message={entryGapHint} onDismiss={() => setEntryGapHint("")} style={{ marginBottom: 10 }} variant="info" />
+        ) : null}
         <View style={{ borderRadius: 4, overflow: "hidden", borderWidth: 1.5, borderColor: SHEET_COLORS.grid, marginBottom: 12 }}>
           <View style={{ backgroundColor: SHEET_COLORS.phaseYellow, paddingHorizontal: 10, paddingVertical: 8 }}>
             <Text style={{ color: SHEET_COLORS.phaseYellowText, fontFamily: "Poppins_700Bold", fontSize: 12 }}>{phaseBannerTitle(previewPhase)}</Text>
@@ -1582,7 +1700,7 @@ export default function ShedBookScreen() {
               <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{isoToSlashDate(date) || "—"}</Text>
             </View>
             <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-              {t("Fixed from your flock start date")}
+              {editing ? t("Fixed for this row") : t("Today's flock age (calendar date)")}
             </Text>
           </View>
           <View style={{ flex: 1, minWidth: 160, marginBottom: 10 }}>

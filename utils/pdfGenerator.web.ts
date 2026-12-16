@@ -164,6 +164,25 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
     rowY += rowHeight;
   });
 
+  const hamali = data.hamaliInr ?? 0;
+  const transport = data.transportInr ?? 0;
+  if (hamali > 0 || transport > 0) {
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    const addonRows: Array<[string, number]> = [];
+    if (hamali > 0) addonRows.push(["Hamali", hamali]);
+    if (transport > 0) addonRows.push(["Transport", transport]);
+    addonRows.forEach(([label, value]) => {
+      pdf.setTextColor(23, 32, 51);
+      pdf.text(label, colItem, rowY + 6);
+      pdf.text(money(value), colAmt, rowY + 6, { align: "right" });
+      pdf.setDrawColor(226, 232, 240);
+      pdf.line(left, rowY + 11, right, rowY + 11);
+      rowY += 11;
+    });
+  }
+
+  const addonsTotal = hamali + transport;
   const totalTop = rowY + 10;
   pdf.setTextColor(71, 85, 105);
   pdf.setFontSize(10);
@@ -190,7 +209,20 @@ function createPdf(data: InvoiceData, logoDataUri: string) {
   pdf.setFont("helvetica", "bold");
   pdf.setFontSize(12);
   pdf.text("TOTAL DUE", right - 64, dueY);
-  pdf.text(money(data.gst?.grand ?? total), right, dueY, { align: "right" });
+  pdf.text(money(data.gst?.grand ?? total + addonsTotal), right, dueY, { align: "right" });
+  if (data.receivedInr != null && data.balanceDueInr != null && data.balanceDueInr > 0) {
+    dueY += 8;
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text("Received", right - 64, dueY);
+    pdf.text(money(data.receivedInr), right, dueY, { align: "right" });
+    dueY += 6;
+    pdf.setFont("helvetica", "bold");
+    pdf.setTextColor(180, 83, 9);
+    pdf.text("Balance due", right - 64, dueY);
+    pdf.text(money(data.balanceDueInr), right, dueY, { align: "right" });
+  }
 
   const footTop = Math.min(dueY + 16, 228);
   const bankLines = [

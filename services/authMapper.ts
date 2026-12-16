@@ -37,5 +37,15 @@ export function mapProfileToAuthUser(profile: Record<string, unknown>): AuthUser
     mitraPurchased,
     isProfileComplete: Boolean(profile.is_profile_complete),
     mustVerifyEmail: Boolean(profile.must_verify_email),
+    paymentAccountHolder: profile.payment_account_holder
+      ? String(profile.payment_account_holder)
+      : undefined,
+    paymentBankName: profile.payment_bank_name ? String(profile.payment_bank_name) : undefined,
+    paymentAccountNumber: profile.payment_account_number
+      ? String(profile.payment_account_number)
+      : undefined,
+    paymentIfsc: profile.payment_ifsc ? String(profile.payment_ifsc) : undefined,
+    paymentUpiId: profile.payment_upi_id ? String(profile.payment_upi_id) : undefined,
+    paymentDetailsComplete: Boolean(profile.payment_details_complete),
   };
 }

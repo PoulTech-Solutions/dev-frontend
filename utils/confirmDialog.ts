@@ -42,6 +42,38 @@ export function confirmDestructive(opts: ConfirmOpts): Promise<boolean> {
   });
 }
 
+export type PurgeShedExportChoice = "cancel" | "pdf" | "delete";
+
+type PurgeShedExportOpts = ConfirmOpts & {
+  pdfLabel?: string;
+  deleteLabel?: string;
+};
+
+/** Offer full flock-book PDF before permanent shed purge (user may skip export). */
+export function confirmPurgeShedExportOffer(opts: PurgeShedExportOpts): Promise<PurgeShedExportChoice> {
+  const pdfLabel = opts.pdfLabel ?? "Download PDF";
+  const deleteLabel = opts.deleteLabel ?? "Delete forever";
+  const body = `${opts.title}\n\n${opts.message}`;
+
+  if (Platform.OS === "web") {
+    const download = window.confirm(
+      `${body}\n\nClick OK to ${pdfLabel}.\nClick Cancel if you want to ${deleteLabel.toLowerCase()} instead.`,
+    );
+    if (download) return Promise.resolve("pdf");
+    const del = window.confirm(`${body}\n\nClick OK to ${deleteLabel}. Click Cancel to abort.`);
+    if (del) return Promise.resolve("delete");
+    return Promise.resolve("cancel");
+  }
+
+  return new Promise((resolve) => {
+    Alert.alert(opts.title, opts.message, [
+      { text: opts.cancelLabel ?? "Cancel", style: "cancel", onPress: () => resolve("cancel") },
+      { text: pdfLabel, onPress: () => resolve("pdf") },
+      { text: deleteLabel, style: "destructive", onPress: () => resolve("delete") },
+    ]);
+  });
+}
+
 /** Two-step confirm before hard delete (cannot be undone). */
 export async function confirmPermanentDelete(opts: ConfirmOpts): Promise<boolean> {
   const first = await confirmDestructive({

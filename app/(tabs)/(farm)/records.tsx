@@ -1,8 +1,8 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FarmUnitTypeSelect } from "../../../components/farm/FarmUnitTypeSelect";
 import { LayerFlockSetupFields, resetLayerFlockForm } from "../../../components/farm/LayerFlockSetupFields";
@@ -30,13 +30,18 @@ import {
   addMitraShedToFarm,
   createMitraFarmUnit,
   deleteMitraFarmById,
+  exportMitraUnitFlockRecord,
   loadMitraFarms,
 } from "../../../services/mitraFarmAdapter";
-import { FARM_TYPE_LABELS, type FarmUnitType } from "../../../services/mitraService";
+import { FARM_TYPE_LABELS, type FarmUnitType, type TrashedFarmUnit } from "../../../services/mitraService";
 import { addShedToFarm, createShedRecord, loadFarms, saveFarm, type SavedFarm } from "../../../services/localRecords";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { formatMitraUserMessage } from "../../../utils/apiErrors";
-import { confirmDestructive, confirmPermanentDelete } from "../../../utils/confirmDialog";
+import {
+  confirmDestructive,
+  confirmPermanentDelete,
+  confirmPurgeShedExportOffer,
+} from "../../../utils/confirmDialog";
 import { useLanguage } from "../../../utils/i18n";
 import {
   ADD_FARM_ENABLED_FARM_TYPE,
@@ -76,7 +81,18 @@ export default function FarmRecordsScreen() {
     void queryClient.invalidateQueries({ queryKey: ["mitra", "farms"] });
     void queryClient.invalidateQueries({ queryKey: ["mitra", "units"] });
   };
+  const refetchTrashQueries = useCallback(async () => {
+    if (!liveApi || !canDelete) return;
+    await Promise.all([
+      queryClient.refetchQueries({ queryKey: ["mitra", "units", "trash"] }),
+      queryClient.refetchQueries({ queryKey: ["mitra", "farms", "trash"] }),
+    ]);
+  }, [liveApi, canDelete, queryClient]);
   const [farms, setFarms] = useState<SavedFarm[]>([]);
+  const farmsCountRef = useRef(0);
+  useEffect(() => {
+    farmsCountRef.current = farms.length;
+  }, [farms.length]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   /** Farms page vs sheds page for one farm (same drill-in on phone and web). */
   const [farmDetailOpen, setFarmDetailOpen] = useState(false);
@@ -150,11 +166,27 @@ export default function FarmRecordsScreen() {
     backgroundColor: colors.cardSoft,
   } as const;
   const selected = farms.find((farm) => farm.id === selectedId) ?? null;
+  const trashedFarmProfiles = farmTrashQuery.data?.items ?? [];
+  const trashedShedsForSelectedFarm = useMemo(
+    () => (trashQuery.data?.items ?? []).filter((unit) => unit.farm_id === selectedId),
+    [trashQuery.data?.items, selectedId],
+  );
+  const trashedShedCountByFarmId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const unit of trashQuery.data?.items ?? []) {
+      counts.set(unit.farm_id, (counts.get(unit.farm_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [trashQuery.data?.items]);
 
-  const openFarmDetail = useCallback((farmId: string) => {
-    setSelectedId(farmId);
-    setFarmDetailOpen(true);
-  }, []);
+  const openFarmDetail = useCallback(
+    (farmId: string) => {
+      setSelectedId(farmId);
+      setFarmDetailOpen(true);
+      void refetchTrashQueries();
+    },
+    [refetchTrashQueries],
+  );
 
   const closeFarmDetail = useCallback(() => {
     setFarmDetailOpen(false);
@@ -162,11 +194,12 @@ export default function FarmRecordsScreen() {
 
   const refresh = useCallback(async () => {
     if (!userId || isCustomer) return;
-    setLoading(true);
+    if (farmsCountRef.current === 0) setLoading(true);
     setError("");
     try {
       const next = liveApi ? await loadMitraFarms() : await loadFarms(userId);
       setFarms(next);
+      await refetchTrashQueries();
       setSelectedId((current) => {
         if (current && next.some((farm) => farm.id === current)) return current;
         setFarmDetailOpen(false);
@@ -179,7 +212,7 @@ export default function FarmRecordsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [userId, isCustomer, liveApi, t]);
+  }, [userId, isCustomer, liveApi, refetchTrashQueries, t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -344,21 +377,57 @@ export default function FarmRecordsScreen() {
     }
   };
 
-  const purgeShed = async (unitId: string, label: string) => {
+  const purgeShed = async (unit: TrashedFarmUnit) => {
     if (!canDelete) return;
-    const ok = await confirmPermanentDelete({
-      title: t("Delete shed forever?"),
-      message: `${label}\n\n${t("This removes the shed and the bills saved for it. This cannot be undone.")}`,
-      confirmLabel: t("Delete forever"),
-    });
-    if (!ok) return;
-    setError("");
-    try {
-      await purgeUnit.mutateAsync(unitId);
-      await trashQuery.refetch();
-      await refresh();
-    } catch (err) {
-      setError(formatMitraUserMessage(err, t));
+    const label = unit.farm_name ? `${unit.farm_name} · ${unit.name}` : unit.name;
+    const notifyExported = (msg: string) => {
+      if (Platform.OS === "web") window.alert(msg);
+      else Alert.alert(t("Record exported"), msg);
+    };
+    for (;;) {
+      const choice = await confirmPurgeShedExportOffer({
+        title: t("Delete shed forever?"),
+        message: `${label}\n\n${t(
+          "This permanently erases flock records and billing for this shed. Download the full record-book PDF first (week 1 through 102 from hatch, or from GPD/PPD/HHD entry) — or delete without saving.",
+        )}`,
+        pdfLabel: t("Download PDF"),
+        deleteLabel: t("Delete without saving"),
+        cancelLabel: t("Cancel"),
+      });
+      if (choice === "cancel") return;
+      if (choice === "pdf") {
+        setError("");
+        try {
+          await exportMitraUnitFlockRecord(unit, unit.farm_name);
+          notifyExported(
+            t("Full flock-book PDF downloaded (same as Open PDF). Delete the shed when ready, or download again."),
+          );
+        } catch (err) {
+          setError(formatMitraUserMessage(err, t));
+        }
+        continue;
+      }
+      if (choice !== "delete") continue;
+      const ok = await confirmPermanentDelete({
+        title: t("Delete shed forever?"),
+        message: `${label}\n\n${t("Final step: this permanently removes the shed, flock records, and bills. This cannot be undone.")}`,
+        confirmLabel: t("Delete forever"),
+      });
+      if (!ok) continue;
+      setError("");
+      setSaving(true);
+      try {
+        await purgeUnit.mutateAsync(unit.id);
+        await trashQuery.refetch();
+        await farmTrashQuery.refetch();
+        await refresh();
+        refreshBillingFarms();
+      } catch (err) {
+        setError(formatMitraUserMessage(err, t));
+      } finally {
+        setSaving(false);
+      }
+      return;
     }
   };
 
@@ -479,8 +548,8 @@ export default function FarmRecordsScreen() {
               isCustomer
                 ? "Farm management tools are available to Poultry Owner accounts."
                 : showShedPage
-                  ? "Sheds on this farm"
-                  : "Each farm can hold more than one shed."
+                  ? "Active sheds below · trashed sheds at the top (restore or delete forever)"
+                  : "Tap a farm for sheds · trashed farm profiles listed under Trashed farms"
             }
             tone="green"
           />
@@ -500,7 +569,6 @@ export default function FarmRecordsScreen() {
                 </Text>
               ) : null}
 
-              {loading ? <ActivityIndicator color={colors.ink} style={{ marginVertical: 18 }} /> : null}
               {error ? (
                 <StatusBanner
                   message={error}
@@ -542,7 +610,11 @@ export default function FarmRecordsScreen() {
                     ) : null}
                   </View>
 
-                  {!loading && farms.length === 0 ? (
+                  {farms.length === 0 && loading ? (
+                    <ActivityIndicator color={colors.ink} style={{ marginVertical: 18 }} />
+                  ) : null}
+
+                  {farms.length === 0 && !loading ? (
                     <EmptyState
                       description={
                         liveApi
@@ -557,7 +629,7 @@ export default function FarmRecordsScreen() {
                     />
                   ) : null}
 
-                  {!loading && farms.length > 0 ? (
+                  {farms.length > 0 ? (
                     <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
                       {farms.map((farm) => {
                         const typeLabel = farmTypeLabel(farm.farmType);
@@ -593,7 +665,14 @@ export default function FarmRecordsScreen() {
                                     fontSize: 13,
                                   }}
                                 >
-                                  {[typeLabel, farm.place || t("No place set"), `${n(farm.sheds.length)} ${t("Sheds")}`]
+                                  {[
+                                    typeLabel,
+                                    farm.place || t("No place set"),
+                                    `${n(farm.sheds.length)} ${t("Sheds")}`,
+                                    (trashedShedCountByFarmId.get(farm.id) ?? 0) > 0
+                                      ? `${n(trashedShedCountByFarmId.get(farm.id)!)} ${t("in trash")}`
+                                      : "",
+                                  ]
                                     .filter(Boolean)
                                     .join(" · ")}
                                 </Text>
@@ -635,6 +714,71 @@ export default function FarmRecordsScreen() {
                           </View>
                         );
                       })}
+                    </View>
+                  ) : null}
+
+                  {liveApi && canDelete && trashedFarmProfiles.length > 0 ? (
+                    <View style={{ marginTop: 28 }}>
+                      <Text style={{ marginBottom: 8, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+                        {t("Trashed farms")}
+                      </Text>
+                      <Text style={{ marginBottom: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
+                        {t("Farm profiles only (no sheds). Restore within 30 days or delete forever.")}
+                      </Text>
+                      {trashedFarmProfiles.map((farm) => (
+                        <View
+                          key={farm.id}
+                          style={{
+                            marginBottom: 10,
+                            borderRadius: 16,
+                            borderWidth: 1,
+                            borderColor: colors.line,
+                            backgroundColor: colors.card,
+                            padding: 14,
+                          }}
+                        >
+                          <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
+                            {farm.name}
+                          </Text>
+                          <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                            {t("Farm profile")} · {[farm.village_city, farm.district].filter(Boolean).join(", ")}
+                          </Text>
+                          <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+                            <Pressable
+                              onPress={() => void restoreFarmProfileFromTrash(farm.id)}
+                              style={{
+                                flex: 1,
+                                minHeight: 40,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                borderRadius: 12,
+                                backgroundColor: "#15803D",
+                              }}
+                            >
+                              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                                {t("Restore")}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => void purgeFarmProfileFromTrash(farm.id, farm.name)}
+                              style={{
+                                flex: 1,
+                                minHeight: 40,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                borderRadius: 12,
+                                borderWidth: 1,
+                                borderColor: "#FECACA",
+                                backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                              }}
+                            >
+                              <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                                {t("Delete forever")}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      ))}
                     </View>
                   ) : null}
                 </>
@@ -706,14 +850,78 @@ export default function FarmRecordsScreen() {
                     ) : null}
                   </View>
 
-                  {selected.sheds.length === 0 ? (
+                  {liveApi && canDelete && trashedShedsForSelectedFarm.length > 0 ? (
+                    <View style={{ marginBottom: 20 }}>
+                      <Text style={{ marginBottom: 8, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+                        {t("Trashed sheds")}
+                      </Text>
+                      <Text style={{ marginBottom: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
+                        {t("Restore within 30 days, or delete forever and download the full flock-book PDF first.")}
+                      </Text>
+                      {trashedShedsForSelectedFarm.map((unit) => (
+                        <View
+                          key={unit.id}
+                          style={{
+                            marginBottom: 10,
+                            borderRadius: 16,
+                            borderWidth: 1,
+                            borderColor: "#FECACA",
+                            backgroundColor: isDark ? colors.cardSoft : "#FFF7F7",
+                            padding: 14,
+                          }}
+                        >
+                          <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>{unit.name}</Text>
+                          <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                            {farmTypeLabel(unit.farm_type)}
+                            {unit.hatch_date ? ` · ${t("Hatch")} ${unit.hatch_date}` : ""}
+                          </Text>
+                          <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+                            <Pressable
+                              onPress={() => void restoreShed(unit.id)}
+                              style={{
+                                flex: 1,
+                                minHeight: 40,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                borderRadius: 12,
+                                backgroundColor: "#15803D",
+                              }}
+                            >
+                              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                                {t("Restore")}
+                              </Text>
+                            </Pressable>
+                            <Pressable
+                              onPress={() => void purgeShed(unit)}
+                              style={{
+                                flex: 1,
+                                minHeight: 40,
+                                alignItems: "center",
+                                justifyContent: "center",
+                                borderRadius: 12,
+                                borderWidth: 1,
+                                borderColor: "#FECACA",
+                                backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
+                              }}
+                            >
+                              <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                                {t("Delete forever")}
+                              </Text>
+                            </Pressable>
+                          </View>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+
+                  {selected.sheds.length === 0 && trashedShedsForSelectedFarm.length === 0 ? (
                     <EmptyState
                       description="Add a shed to start daily records for this farm."
                       icon="home-outline"
                       title="No sheds yet"
                       tone="green"
                     />
-                  ) : (
+                  ) : selected.sheds.length === 0 ? null : (
                     <View style={{ flexDirection: "row", flexWrap: "wrap", marginHorizontal: -6 }}>
                       {selected.sheds.map((shed) => (
                         <View key={shed.id} style={{ width: shedColWidth, padding: 6 }}>
@@ -796,132 +1004,6 @@ export default function FarmRecordsScreen() {
                     </View>
                   )}
                 </>
-              ) : null}
-
-              {showFarmPage &&
-              liveApi &&
-              ((trashQuery.data?.items?.length ?? 0) > 0 || (farmTrashQuery.data?.items?.length ?? 0) > 0) ? (
-                <View style={{ marginTop: 28 }}>
-                  <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {t("Trash")}
-                  </Text>
-                  <Text style={{ marginBottom: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                    {t("Restore sheds or farm profiles within 30 days, or delete them permanently.")}
-                  </Text>
-                  {(farmTrashQuery.data?.items ?? []).map((farm) => (
-                    <View
-                      key={farm.id}
-                      style={{
-                        marginBottom: 10,
-                        borderRadius: 16,
-                        borderWidth: 1,
-                        borderColor: colors.line,
-                        backgroundColor: colors.card,
-                        padding: 14,
-                      }}
-                    >
-                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
-                        {farm.name}
-                      </Text>
-                      <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                        {t("Farm profile")} · {[farm.village_city, farm.district].filter(Boolean).join(", ")}
-                      </Text>
-                      <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-                        <Pressable
-                          onPress={() => void restoreFarmProfileFromTrash(farm.id)}
-                          style={{
-                            flex: 1,
-                            minHeight: 40,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 12,
-                            backgroundColor: "#15803D",
-                          }}
-                        >
-                          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                            {t("Restore")}
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => void purgeFarmProfileFromTrash(farm.id, farm.name)}
-                          style={{
-                            flex: 1,
-                            minHeight: 40,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 12,
-                            borderWidth: 1,
-                            borderColor: "#FECACA",
-                            backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
-                          }}
-                        >
-                          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                            {t("Delete forever")}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ))}
-                  {(trashQuery.data?.items ?? []).map((unit) => (
-                    <View
-                      key={unit.id}
-                      style={{
-                        marginBottom: 10,
-                        borderRadius: 16,
-                        borderWidth: 1,
-                        borderColor: colors.line,
-                        backgroundColor: colors.card,
-                        padding: 14,
-                      }}
-                    >
-                      <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>{unit.name}</Text>
-                      <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                        {unit.farm_name ? `${unit.farm_name} · ` : ""}
-                        {farmTypeLabel(unit.farm_type)}
-                        {unit.village_city || unit.district ? ` · ${unit.village_city || unit.district}` : ""}
-                      </Text>
-                      <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
-                        <Pressable
-                          onPress={() => void restoreShed(unit.id)}
-                          style={{
-                            flex: 1,
-                            minHeight: 40,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 12,
-                            backgroundColor: "#15803D",
-                          }}
-                        >
-                          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                            {t("Restore")}
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() =>
-                            void purgeShed(
-                              unit.id,
-                              unit.farm_name ? `${unit.farm_name} · ${unit.name}` : unit.name,
-                            )
-                          }
-                          style={{
-                            flex: 1,
-                            minHeight: 40,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            borderRadius: 12,
-                            borderWidth: 1,
-                            borderColor: "#FECACA",
-                            backgroundColor: isDark ? colors.cardSoft : "#FEF2F2",
-                          }}
-                        >
-                          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                            {t("Delete forever")}
-                          </Text>
-                        </Pressable>
-                      </View>
-                    </View>
-                  ))}
-                </View>
               ) : null}
             </>
           )}

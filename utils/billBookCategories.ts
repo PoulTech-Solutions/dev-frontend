@@ -135,6 +135,32 @@ export function billPayableAmount(input: {
 }
 
 /** Effective price for one selected qty unit (so invoice line qty × unitPrice = payable). */
+export function stockUnitsInQty(kind: BillBookKind, quantity: number, qtyUnit: string): number {
+  const qty = Number(quantity);
+  if (!Number.isFinite(qty) || qty <= 0) return 0;
+  if (kind === "eggs") return qty * (EGG_QTY_IN_EGGS[qtyUnit] ?? 1);
+  if (kind === "culls") return Math.floor(qty);
+  return 0;
+}
+
+/** Max bill quantity in the selected qty unit for sellable stock (eggs / culls only). */
+export function maxBillQuantity(input: {
+  kind: BillBookKind;
+  qtyUnit: string;
+  eggsAvailable: number;
+  cullsStock: number;
+}): number | null {
+  if (input.kind === "eggs") {
+    const per = EGG_QTY_IN_EGGS[input.qtyUnit] ?? 1;
+    if (input.eggsAvailable <= 0) return 0;
+    return Math.floor(input.eggsAvailable / per);
+  }
+  if (input.kind === "culls") {
+    return input.cullsStock;
+  }
+  return null;
+}
+
 export function billEffectiveUnitPrice(input: {
   kind: BillBookKind;
   rate: number;

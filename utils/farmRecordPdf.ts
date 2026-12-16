@@ -5,6 +5,7 @@ import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 import { createFarmRecordHtml } from "./farmRecordHtml";
 import type { ShedFlockBook } from "./farmRecordTypes";
+import { flockRecordPdfFilename, type FlockRecordPdfNames } from "./flockRecordPdfFilename";
 
 export async function generateFarmRecordPdf(input: {
   farmName: string;
@@ -20,15 +21,15 @@ export async function generateFarmRecordPdf(input: {
   if (!directory) return uri;
   const targetDir = `${directory}farm-records/`;
   await FileSystem.makeDirectoryAsync(targetDir, { intermediates: true });
-  const safeShed = input.shedName.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 40);
-  const destination = `${targetDir}${safeShed}-${Date.now()}.pdf`;
+  const destination = `${targetDir}${flockRecordPdfFilename(input.farmName, input.shedName)}`;
   const existing = await FileSystem.getInfoAsync(destination);
   if (existing.exists) await FileSystem.deleteAsync(destination);
   await FileSystem.copyAsync({ from: uri, to: destination });
   return destination;
 }
 
-export async function shareFarmRecordPdf(uri: string, title: string): Promise<void> {
+export async function shareFarmRecordPdf(uri: string, names: FlockRecordPdfNames): Promise<void> {
+  const title = names.dialogTitle ?? `${names.shedName} record book`;
   if (!(await Sharing.isAvailableAsync())) {
     await Linking.openURL(uri);
     return;
