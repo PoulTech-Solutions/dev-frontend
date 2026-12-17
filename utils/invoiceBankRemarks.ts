@@ -9,11 +9,14 @@ export type InvoiceBankFields = {
 };
 
 const BANK_PREFIX = "BANK:";
+/** Marks a bill that was re-issued from an edited one: "REPLACES:<old invoice no>". */
+const REPLACES_PREFIX = "REPLACES:";
 
 export function encodeInvoiceRemarks(input: {
   partyAddress?: string;
   partyContact?: string;
   bank?: InvoiceBankFields;
+  replacesInvoiceNo?: string;
 }): string | null {
   const parts: string[] = [];
   if (input.partyAddress?.trim()) parts.push(input.partyAddress.trim());
@@ -29,6 +32,7 @@ export function encodeInvoiceRemarks(input: {
     ].join("|");
     if (payload.replace(/\|/g, "").length > 0) parts.push(`${BANK_PREFIX}${payload}`);
   }
+  if (input.replacesInvoiceNo?.trim()) parts.push(`${REPLACES_PREFIX}${input.replacesInvoiceNo.trim()}`);
   return parts.length ? parts.join(" · ") : null;
 }
 
@@ -36,13 +40,15 @@ export function parseInvoiceRemarks(remarks: string | null | undefined): {
   partyAddress?: string;
   partyContact?: string;
   bank: InvoiceBankFields;
+  replacesInvoiceNo?: string;
 } {
   const parts = (remarks ?? "")
     .split(" · ")
     .map((part) => part.trim())
     .filter(Boolean);
   const bankPart = parts.find((part) => part.startsWith(BANK_PREFIX));
-  const other = parts.filter((part) => !part.startsWith(BANK_PREFIX));
+  const replacesPart = parts.find((part) => part.startsWith(REPLACES_PREFIX));
+  const other = parts.filter((part) => !part.startsWith(BANK_PREFIX) && !part.startsWith(REPLACES_PREFIX));
   const bank: InvoiceBankFields = {};
   if (bankPart) {
     const [holder, name, number, ifsc, upi] = bankPart.slice(BANK_PREFIX.length).split("|");
@@ -56,6 +62,7 @@ export function parseInvoiceRemarks(remarks: string | null | undefined): {
     partyAddress: other[0],
     partyContact: other[1],
     bank,
+    replacesInvoiceNo: replacesPart ? replacesPart.slice(REPLACES_PREFIX.length) || undefined : undefined,
   };
 }
 

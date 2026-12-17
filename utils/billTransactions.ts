@@ -51,6 +51,10 @@ export interface BillLine {
   totalTaxInr: number;
   gstRatePct: number;
   hsn?: string;
+  /** For "Edit" (cancel and re-issue): the row as it was saved. */
+  billKind?: string;
+  qtyUnitKey?: string;
+  item?: string;
 }
 
 /**

@@ -73,6 +73,7 @@ import {
   billEffectiveUnitPrice,
   billPayableAmount,
   billUnitKey,
+  stockUnitsInQty,
   EGGS_PER_TRAY,
   maxBillQuantity,
   TRAYS_PER_BOX,
@@ -125,6 +126,9 @@ function billLineFromSale(sale: BillingSale): BillLine {
     totalTaxInr: money(sale.total_tax_inr),
     gstRatePct: money(sale.gst_rate_pct),
     hsn: sale.hsn_sac || undefined,
+    billKind: sale.bill_kind || undefined,
+    qtyUnitKey: sale.qty_unit,
+    item: sale.item,
   };
 }
 
@@ -217,6 +221,15 @@ export default function BillingScreen() {
   const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
   const [detailFromCreate, setDetailFromCreate] = useState(false);
+  /** Pending bill being edited: saving cancels it and issues a new bill with the form's details. */
+  const [editing, setEditing] = useState<{
+    invoiceNumber: string;
+    customerName: string;
+    unitId: string;
+    billKind: BillBookKind;
+    stockUnits: number;
+    voided: boolean;
+  } | null>(null);
   const qc = useQueryClient();
   const [viewMode, setViewMode] = useState<"create" | "invoices">("create");
   const [invoiceSearch, setInvoiceSearch] = useState("");
@@ -237,8 +250,11 @@ export default function BillingScreen() {
   const billingQuery = useMitraBilling(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const inventoryQuery = useMitraBillingInventory(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const shedInventory = inventoryQuery.data;
-  const eggsStock = shedInventory?.eggs_available ?? 0;
-  const cullsStock = shedInventory?.culls_stock ?? 0;
+  // While editing, the old bill's stock comes back when it is cancelled on save, so count it as available.
+  const editCredit = (kind: BillBookKind) =>
+    editing && !editing.voided && editing.unitId === selectedUnitId && editing.billKind === kind ? editing.stockUnits : 0;
+  const eggsStock = (shedInventory?.eggs_available ?? 0) + editCredit("eggs");
+  const cullsStock = (shedInventory?.culls_stock ?? 0) + editCredit("culls");
   const eggsBillEnabled = !liveApi || eggsStock > 0;
   const cullsBillEnabled = !liveApi || cullsStock > 0;
   const qtyValue = Number(quantity) || 0;
@@ -471,6 +487,7 @@ export default function BillingScreen() {
           sellerShed: meta?.shedName || accountShed,
           sellerAddress: meta?.address || accountAddress,
           partyAddress: parsedRemarks.partyAddress,
+          replacesInvoiceNo: parsedRemarks.replacesInvoiceNo,
           partyContact: parsedRemarks.partyContact,
           accountHolder: parsedRemarks.bank.accountHolder,
           bankName: parsedRemarks.bank.bankName,
@@ -770,6 +787,7 @@ export default function BillingScreen() {
 
     setMessage("");
     setIsCreating(true);
+    let editingVoidedNow = false;
     const now = new Date();
     const invoiceNumber = `PT-${now.getTime()}`;
     try {
@@ -801,6 +819,13 @@ export default function BillingScreen() {
       };
 
       if (liveApi) {
+        if (editing && !editing.voided) {
+          await voidBillingInvoice(editing.unitId, editing.invoiceNumber);
+          editingVoidedNow = true;
+          setEditing({ ...editing, voided: true });
+          void qc.invalidateQueries({ queryKey: ["mitra", "billing"] });
+          void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory"] });
+        }
         const saved = await createSale.mutateAsync({
           invoice_no: invoiceNumber,
           sale_date: saleDate,
@@ -827,6 +852,7 @@ export default function BillingScreen() {
               ifsc: ownerPayment.ifsc || undefined,
               upi: ownerPayment.upi || undefined,
             },
+            replacesInvoiceNo: editing?.invoiceNumber,
           }),
           pay_mode: savedPayMode,
           invoice_kind: gstQuote ? "tax_invoice" : "receipt",
@@ -891,14 +917,25 @@ export default function BillingScreen() {
       setTransportInr("");
       setQuantity("1");
       setUnitPrice("");
-      setMessage(t("Transaction saved. Open it from Transactions to view or share the invoice."));
+      if (editing) {
+        setMessage(
+          `${t("Bill updated.")} ${editing.invoiceNumber} ${t("was cancelled and replaced by")} ${invoiceNumber}.`,
+        );
+        setEditing(null);
+      } else {
+        setMessage(t("Transaction saved. Open it from Transactions to view or share the invoice."));
+      }
       setMessageIsError(false);
     } catch (error) {
       console.error("Could not generate and save invoice.", error);
-      setMessage(
+      const reason =
         formatMitraUserMessage(error, t) ||
-          getApiErrorMessage(error) ||
-          t("Could not save the transaction. Please try again."),
+        getApiErrorMessage(error) ||
+        t("Could not save the transaction. Please try again.");
+      setMessage(
+        editing && (editing.voided || editingVoidedNow)
+          ? `${t("The old bill")} ${editing.invoiceNumber} ${t("is cancelled, but the new bill was not saved:")} ${reason} ${t("Your changes are still in the form. Fix them and press Save changes again.")}`
+          : reason,
       );
       setMessageIsError(true);
     } finally {
@@ -1039,6 +1076,72 @@ export default function BillingScreen() {
     } finally {
       setIsRecordingPayment(false);
     }
+  };
+
+  const canEditTransaction = (invoice: InvoiceRecord) => {
+    const line = invoice.lines?.[0];
+    return Boolean(
+      liveApi &&
+        mitraWrite &&
+        invoice.unitId &&
+        transactionStatus(invoice) === "pending" &&
+        invoice.lines?.length === 1 &&
+        line?.billKind &&
+        BILL_BOOK_CATEGORIES.some((item) => item.id === line.billKind),
+    );
+  };
+
+  /** Edit = cancel and re-issue: fill the Create form with this bill; saving cancels it and creates a new one. */
+  const startEditTransaction = (invoice: InvoiceRecord) => {
+    const line = invoice.lines?.[0];
+    if (!line || !invoice.unitId || !canEditTransaction(invoice)) return;
+    const kind = line.billKind as BillBookKind;
+    const cat = billCategory(kind);
+    const qtyLabel = cat.qtyUnits.find((unit) => billUnitKey(unit) === line.qtyUnitKey) ?? cat.defaultQtyUnit;
+    const item = line.item ?? "";
+    const rateLabel =
+      cat.rateUnits.find((unit) => item.includes(` - ${unit} Rs.`) || item.includes(` - ${t(unit)} Rs.`)) ??
+      cat.rateUnits.find((unit) => allowedQtyUnits(kind, unit).includes(qtyLabel)) ??
+      cat.defaultRateUnit;
+    const farm = farms.find((entry) => entry.sheds.some((shed) => shed.id === invoice.unitId));
+    if (farm) setSelectedFarmId(farm.id);
+    setSelectedUnitId(invoice.unitId);
+    setBillKind(kind);
+    setRateUnit(rateLabel);
+    setQtyUnit(qtyLabel);
+    setQuantity(String(line.quantity));
+    setUnitPrice(String(line.rateInr));
+    setBillDate(invoice.invoiceDate);
+    setCustomerName(invoice.customerName);
+    setPartyAddress(invoice.partyAddress ?? "");
+    setPartyContact(invoice.partyContact ?? "");
+    setPartyEmail("");
+    setHamaliInr(line.hamaliInr > 0 ? String(line.hamaliInr) : "");
+    setTransportInr(line.transportInr > 0 ? String(line.transportInr) : "");
+    if (invoice.gst) {
+      setGstOn(true);
+      setGstRate(String(invoice.gst.ratePct));
+      setBuyerGstin(invoice.gst.buyerGstin ?? "");
+      setHsnCode(invoice.gst.hsn ?? "");
+      setPlaceOfSupply(invoice.gst.placeOfSupply ?? "");
+    } else {
+      setGstOn(false);
+    }
+    setPayStatus("pending");
+    setAmountReceived("");
+    setEditing({
+      invoiceNumber: invoice.invoiceNumber,
+      customerName: invoice.customerName,
+      unitId: invoice.unitId,
+      billKind: kind,
+      stockUnits: stockUnitsInQty(kind, line.quantity, qtyLabel),
+      voided: false,
+    });
+    setShowPayModal(false);
+    setSelectedTxId(null);
+    setDetailFromCreate(false);
+    setViewMode("create");
+    setMessage("");
   };
 
   const openTransaction = (invoice: InvoiceRecord) => {
@@ -1278,6 +1381,7 @@ export default function BillingScreen() {
                               </Text>
                               <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
                                 {tx.invoiceNumber} · {tx.invoiceDate}
+                                {tx.replacesInvoiceNo ? ` · ${t("replaces")} ${tx.replacesInvoiceNo}` : ""}
                                 {tx.businessName ? ` · ${tx.businessName}` : ""}
                                 {tx.sellerShed ? ` · ${tx.sellerShed}` : ""}
                               </Text>
@@ -1621,12 +1725,38 @@ export default function BillingScreen() {
                         ) : null}
 
                         {liveApi && mitraWrite && tx.unitId && status === "pending" ? (
+                          <View style={{ flexDirection: "row", gap: 10 }}>
+                            {canEditTransaction(tx) ? (
+                              <Pressable
+                                accessibilityLabel={`${t("Edit bill")} ${tx.invoiceNumber}`}
+                                accessibilityRole="button"
+                                className="cursor-pointer"
+                                onPress={() => startEditTransaction(tx)}
+                                style={{
+                                  flex: 1,
+                                  minHeight: 44,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  borderRadius: 12,
+                                  borderWidth: 1,
+                                  borderColor: "#93C5FD",
+                                  backgroundColor: "#EFF6FF",
+                                }}
+                              >
+                                <Ionicons color="#1D4ED8" name="create-outline" size={17} />
+                                <Text style={{ marginLeft: 6, color: "#1D4ED8", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                  {t("Edit bill")}
+                                </Text>
+                              </Pressable>
+                            ) : null}
                           <Pressable
                             accessibilityLabel={`${t("Cancel invoice")} ${tx.invoiceNumber}`}
                             accessibilityRole="button"
                             className="cursor-pointer"
                             onPress={() => void handleVoidInvoice(tx)}
                             style={{
+                              flex: 1,
                               minHeight: 44,
                               flexDirection: "row",
                               alignItems: "center",
@@ -1642,6 +1772,7 @@ export default function BillingScreen() {
                               {t("Cancel invoice")}
                             </Text>
                           </Pressable>
+                          </View>
                         ) : null}
                       </>
                     );
@@ -2015,6 +2146,45 @@ export default function BillingScreen() {
                       </Text>
                     </View>
                   </View>
+
+                  {editing ? (
+                    <View
+                      style={{
+                        marginBottom: 14,
+                        borderRadius: 12,
+                        borderWidth: 1,
+                        borderColor: "#FDE68A",
+                        backgroundColor: "#FFFBEB",
+                        padding: 12,
+                        gap: 6,
+                      }}
+                    >
+                      <Text style={{ color: "#92400E", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                        {t("Editing bill")} {editing.invoiceNumber} · {editing.customerName}
+                      </Text>
+                      <Text style={{ color: "#B45309", fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                        {editing.voided
+                          ? t("The old bill is already cancelled. Save to create the new bill.")
+                          : t("Saving cancels the old bill (its stock is returned) and creates a new bill with these details.")}
+                      </Text>
+                      {!editing.voided ? (
+                        <Pressable
+                          accessibilityLabel={t("Stop editing")}
+                          accessibilityRole="button"
+                          className="cursor-pointer"
+                          onPress={() => {
+                            setEditing(null);
+                            setMessage("");
+                          }}
+                          style={{ alignSelf: "flex-start", paddingVertical: 2 }}
+                        >
+                          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                            {t("Stop editing")}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ) : null}
 
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
                     {BILL_BOOK_CATEGORIES.map((item) => {
@@ -2581,8 +2751,8 @@ export default function BillingScreen() {
                   ) : null}
                   <View style={{ marginTop: 18 }}>
                     <Button
-                      accessibilityLabel={t("Save transaction")}
-                      label={t("Save transaction")}
+                      accessibilityLabel={editing ? t("Save changes") : t("Save transaction")}
+                      label={editing ? t("Save changes") : t("Save transaction")}
                       loading={isCreating}
                       onPress={() => void createInvoice()}
                     />

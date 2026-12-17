@@ -21,6 +21,8 @@ export interface InvoiceRecord extends InvoiceData {
   lines?: BillLine[];
   /** Hamali/transport left out of the total after a payment update (shown as not collected). */
   addonsExcluded?: boolean;
+  /** Invoice number this bill replaced (re-issued after an edit). */
+  replacesInvoiceNo?: string;
 }
 
 function isInvoiceRecord(value: unknown): value is InvoiceRecord {
