@@ -19,6 +19,8 @@ export interface InvoiceRecord extends InvoiceData {
   payMode?: string;
   /** Live API rows for this invoice (one per line item). */
   lines?: BillLine[];
+  /** Hamali/transport left out of the total after a payment update (shown as not collected). */
+  addonsExcluded?: boolean;
 }
 
 function isInvoiceRecord(value: unknown): value is InvoiceRecord {

@@ -57,7 +57,9 @@ export interface BillLine {
  * Later payments go through PATCH /mitra/units/{unit}/billing/{sale}. The current
  * backend recalculates the row total on every PATCH as quantity × rate, without
  * hamali/transport and with GST from the shed's billing settings. So a payment
- * update is only allowed when that recalculation gives back the saved total.
+ * update is only allowed when that recalculation gives back the goods amount.
+ * Hamali/transport are then left out of the bill total and shown as not
+ * collected (agreed with the product owner, 17 Dec 2026).
  * Returns null when it is safe, otherwise the reason it is blocked.
  * Remove this check once the backend keeps the saved total on payment updates.
  */
@@ -68,9 +70,6 @@ export function paymentUpdateBlocker(
   if (!lines?.length) return "This bill has no saved rows on the server.";
   if (!settings) return "Loading billing settings…";
   for (const line of lines) {
-    if (line.hamaliInr > 0 || line.transportInr > 0) {
-      return "Bills with hamali or transport charges can be updated after the next server update.";
-    }
     if (line.hsn || line.totalTaxInr > 0) {
       return "GST bills can be updated after the next server update.";
     }
@@ -78,7 +77,10 @@ export function paymentUpdateBlocker(
     if (settings.is_gst_registered && rate > 0) {
       return "GST bills can be updated after the next server update.";
     }
-    if (Math.abs(roundPaise(line.quantity * line.rateInr) - line.amountInr) > 0.01) {
+    // Saved total is goods + hamali + transport (before any payment update) or goods only (after one).
+    const goods = roundPaise(line.quantity * line.rateInr);
+    const withAddons = roundPaise(goods + line.hamaliInr + line.transportInr);
+    if (Math.abs(goods - line.amountInr) > 0.01 && Math.abs(withAddons - line.amountInr) > 0.01) {
       return "Bills priced in a different unit (for example rate per tray, quantity in eggs) can be updated after the next server update.";
     }
   }
@@ -243,3 +245,33 @@ export const TRANSACTION_PAY_MODE_FILTERS: { id: string; label: string }[] = [
   { id: "credit", label: "Credit" },
   { id: "other", label: "Other" },
 ];
+
+/** Goods value of a row as the server recalculates it on a payment update (quantity × rate). */
+export function lineGoodsAmount(line: BillLine): number {
+  return roundPaise(line.quantity * line.rateInr);
+}
+
+/** Hamali + transport on the bill. */
+export function billAddonTotal(lines: BillLine[] | undefined): number {
+  return roundPaise((lines ?? []).reduce((sum, line) => sum + line.hamaliInr + line.transportInr, 0));
+}
+
+/**
+ * True once a payment update has taken hamali/transport out of the saved total:
+ * the row still lists the charges, but its amount equals the goods value only.
+ */
+export function addonsExcluded(lines: BillLine[] | undefined): boolean {
+  return (lines ?? []).some(
+    (line) =>
+      line.hamaliInr + line.transportInr > 0 &&
+      line.totalTaxInr <= 0 &&
+      Math.abs(line.amountInr - lineGoodsAmount(line)) <= 0.01,
+  );
+}
+
+/** Balance that a status update can collect: goods value minus what is already received. */
+export function goodsBalanceDue(lines: BillLine[] | undefined): number {
+  return roundPaise(
+    (lines ?? []).reduce((sum, line) => sum + Math.max(0, lineGoodsAmount(line) - line.receivedInr), 0),
+  );
+}
