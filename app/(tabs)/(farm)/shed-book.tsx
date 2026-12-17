@@ -10,7 +10,7 @@ import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { StatusBanner, type StatusBannerVariant } from "../../../components/ui/StatusBanner";
-import { useAppLayout } from "../../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { loadFarmShed, updateShedInFarm, type SavedFarm, type SavedShed } from "../../../services/localRecords";
 import {
@@ -244,7 +244,7 @@ export default function ShedBookScreen() {
   const [loadedWeeks, setLoadedWeeks] = useState<Set<number>>(() => new Set());
   const [weekLoadingKey, setWeekLoadingKey] = useState<string | null>(null);
 
-  const contentWidth = Math.min(Math.max(0, width - 36), 1180);
+  const contentWidth = pageContentWidth(width);
   const farmType = (farm?.farmType ?? "layer") as FarmUnitType;
   const dailyProfile = resolveDailyProfile(farmType);
   const isHatchery = dailyProfile === "hatchery";

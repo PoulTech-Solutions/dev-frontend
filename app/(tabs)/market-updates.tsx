@@ -8,7 +8,7 @@ import { ModuleHeader } from "../../components/ui/ModuleHeader";
 import { ModuleOption } from "../../components/ui/ModuleOption";
 import { RateSparkline } from "../../components/ui/RateSparkline";
 import { rateDelta, useAdminDemoStore } from "../../store/useAdminDemoStore";
-import { useAppLayout } from "../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../hooks/useAppLayout";
 import { pageToneColor } from "../../components/ui/SectionTitle";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
@@ -63,7 +63,7 @@ export default function MarketUpdatesScreen() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(
     RATE_CATEGORIES.find((item) => item.id === requestedCategory)?.title ?? null,
   );
-  const contentWidth = Math.min(width - 36, 980);
+  const contentWidth = pageContentWidth(width);
   const selected = RATE_CATEGORIES.find((item) => item.title === selectedCategory);
   const selectedRate = selected ? rates.find((rate) => rate.id === selected.id) : undefined;
   const selectedDelta = selectedRate ? rateDelta(selectedRate.month) : 0;

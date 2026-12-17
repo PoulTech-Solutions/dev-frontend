@@ -13,7 +13,7 @@ import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { useWalletStore } from "../../../store/useWalletStore";
 import { DEMO_WALLET } from "../../../utils/demoData";
-import { useAppLayout } from "../../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useLanguage } from "../../../utils/i18n";
@@ -36,7 +36,7 @@ export default function WalletScreen() {
   const referralBalance = useWalletStore((state) => state.referralBalance);
   const referralCode = useWalletStore((state) => state.referralCode);
   const [shareError, setShareError] = useState("");
-  const contentWidth = Math.min(width - 36, 920);
+  const contentWidth = pageContentWidth(width);
   const displayedBalance = isDemoSession ? DEMO_WALLET.balance : balance;
   const displayedReferralBalance = isDemoSession ? DEMO_WALLET.referralBalance : referralBalance;
   const displayedReferralCode = isDemoSession ? DEMO_WALLET.referralCode : referralCode;

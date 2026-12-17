@@ -2,14 +2,15 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect } from "@react-navigation/native";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BillBookOverlaySelect } from "../../../components/mitra/BillBookOverlaySelect";
+import { TransactionStatusBadge } from "../../../components/mitra/TransactionStatusBadge";
 import { Button } from "../../../components/ui/Button";
 import { EmptyState } from "../../../components/ui/EmptyState";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
-import { useAppLayout } from "../../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
@@ -18,6 +19,7 @@ import {
   useCreateMitraBilling,
   useMitraBilling,
   useMitraBillingInventory,
+  useMitraBillingSettings,
   useMitraFarms,
   useMitraProfit,
   useMitraUnits,
@@ -29,12 +31,37 @@ import {
   saveInvoice,
   type InvoiceRecord,
 } from "../../../services/invoiceStorage";
-import { listBillingSales, voidBillingInvoice, type BillingSale } from "../../../services/mitraService";
+import {
+  listBillingSales,
+  updateBillingSale,
+  voidBillingInvoice,
+  type BillingSale,
+} from "../../../services/mitraService";
 import { formatMitraUserMessage, getApiErrorMessage } from "../../../utils/apiErrors";
 import { encodeInvoiceRemarks, parseInvoiceRemarks } from "../../../utils/invoiceBankRemarks";
 import { canReadMitra, canWriteMitra } from "../../../utils/permissions";
 import { paymentDetailsComplete, paymentFieldsFromUser } from "../../../utils/ownerPaymentDetails";
 import type { InvoiceData, InvoiceItem } from "../../../utils/invoiceTypes";
+import {
+  PAYMENT_STATUS_OPTIONS,
+  PENDING_PAY_MODE,
+  RECEIVED_PAY_MODES,
+  paymentUpdateBlocker,
+  TRANSACTION_FILTERS,
+  TRANSACTION_PAY_MODE_FILTERS,
+  allocatePayment,
+  balanceDue,
+  payModeLabel,
+  receivedForStatus,
+  statusColors,
+  summarizeTransactions,
+  transactionStatus,
+  type BillLine,
+  type PayMode,
+  type PaymentStatus,
+  type TransactionFilter,
+  type TransactionSortKey,
+} from "../../../utils/billTransactions";
 import {
   BILL_BOOK_CATEGORIES,
   allowedQtyUnits,
@@ -77,6 +104,21 @@ function formatInvoiceDate(value: string) {
 function money(value: number | string | null | undefined): number {
   const n = typeof value === "number" ? value : Number(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+function billLineFromSale(sale: BillingSale): BillLine {
+  return {
+    saleId: sale.id,
+    amountInr: money(sale.amount_inr),
+    receivedInr: money(sale.received_inr),
+    quantity: money(sale.quantity),
+    rateInr: money(sale.rate_inr),
+    hamaliInr: money(sale.hamali_inr),
+    transportInr: money(sale.transport_inr),
+    totalTaxInr: money(sale.total_tax_inr),
+    gstRatePct: money(sale.gst_rate_pct),
+    hsn: sale.hsn_sac || undefined,
+  };
 }
 
 function placeLine(parts: Array<string | null | undefined>): string {
@@ -153,6 +195,19 @@ export default function BillingScreen() {
   const [transportInr, setTransportInr] = useState("");
   const [partyEmail, setPartyEmail] = useState("");
   const [amountReceived, setAmountReceived] = useState("");
+  const [payStatus, setPayStatus] = useState<PaymentStatus>("pending");
+  const [updateTo, setUpdateTo] = useState<"paid" | "partial">("paid");
+  const [payMode, setPayMode] = useState<PayMode>("cash");
+  const [txFilter, setTxFilter] = useState<TransactionFilter>("all");
+  const [shedFilter, setShedFilter] = useState("all");
+  const [modeFilter, setModeFilter] = useState("all");
+  const [hoveredTxId, setHoveredTxId] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<TransactionSortKey>("date");
+  const [sortAsc, setSortAsc] = useState(false);
+  const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
+  const [paymentInput, setPaymentInput] = useState("");
+  const [paymentMode, setPaymentMode] = useState<PayMode>("cash");
+  const [isRecordingPayment, setIsRecordingPayment] = useState(false);
   const qc = useQueryClient();
   const [viewMode, setViewMode] = useState<"create" | "invoices">("create");
   const [invoiceSearch, setInvoiceSearch] = useState("");
@@ -162,7 +217,7 @@ export default function BillingScreen() {
   const accessToken = useAuthStore((state) => state.accessToken);
   const ownerPayment = useMemo(() => paymentFieldsFromUser(user), [user]);
   const hasOwnerPayment = useMemo(() => paymentDetailsComplete(user), [user]);
-  const contentWidth = Math.min(width - 36, 1120);
+  const contentWidth = pageContentWidth(width);
   const isWideLayout = width >= 900;
   const isCustomer = user?.role === "customer";
   const mitraPurchased = user?.mitraPurchased !== false;
@@ -237,11 +292,14 @@ export default function BillingScreen() {
     };
   }, [gstOn, lineTotal, addonTotal, gstRate, sellerGstin, buyerGstin, hsnCode, placeOfSupply]);
   const payableTotal = gstQuote?.grand ?? invoiceTotal;
-  const previewBalanceDue = useMemo(() => {
-    const raw = amountReceived.trim();
-    if (!raw || !Number.isFinite(Number(raw))) return 0;
-    return paise(Math.max(0, payableTotal - Number(raw)));
-  }, [amountReceived, payableTotal]);
+  const previewReceived = useMemo(() => {
+    if (payStatus === "partial") {
+      const raw = Number(amountReceived.trim());
+      return amountReceived.trim() && Number.isFinite(raw) ? paise(Math.max(0, raw)) : 0;
+    }
+    return payStatus === "paid" ? payableTotal : 0;
+  }, [payStatus, amountReceived, payableTotal]);
+  const previewBalanceDue = paise(Math.max(0, payableTotal - previewReceived));
 
   const profitQuery = useMitraProfit(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const createSale = useCreateMitraBilling(selectedUnitId);
@@ -375,10 +433,13 @@ export default function BillingScreen() {
         const existing = grouped.get(sale.invoice_no);
         if (existing) {
           existing.items.push(line);
-          existing.total += money(sale.amount_inr);
+          existing.total = paise(existing.total + money(sale.amount_inr));
           existing.voided = Boolean(existing.voided && voidedLine);
-          existing.balanceDueInr = money(sale.balance_inr);
-          existing.receivedInr = money(sale.received_inr);
+          // A multi-item bill is several rows with one invoice number: add up every row.
+          existing.balanceDueInr = paise((existing.balanceDueInr ?? 0) + money(sale.balance_inr));
+          existing.receivedInr = paise((existing.receivedInr ?? 0) + money(sale.received_inr));
+          existing.lines?.push(billLineFromSale(sale));
+          if (existing.createdAt > sale.created_at) existing.createdAt = sale.created_at;
           continue;
         }
         grouped.set(sale.invoice_no, {
@@ -409,6 +470,8 @@ export default function BillingScreen() {
           upi: parsedRemarks.bank.upi,
           total: money(sale.amount_inr),
           pdfUri: "",
+          payMode: sale.pay_mode || undefined,
+          lines: [billLineFromSale(sale)],
           items: [line],
           gst:
             tax > 0
@@ -478,6 +541,11 @@ export default function BillingScreen() {
   const displayedInvoices = useMemo(() => {
     const source = viewMode === "invoices" ? bookInvoices : liveApi ? liveInvoices : invoices;
     if (viewMode !== "invoices") return source;
+    return filterByPeriod(source);
+  }, [viewMode, bookInvoices, liveApi, liveInvoices, invoices, invoiceSearch, filterDateFrom, filterDateTo]);
+
+  /** Search + date filter, before the status tab, so summary cards match the period. */
+  function filterByPeriod(source: InvoiceRecord[]): InvoiceRecord[] {
     const q = invoiceSearch.trim().toLowerCase();
     const fromIso = filterDateFrom.trim() ? toIsoDate(filterDateFrom.trim()) : null;
     const toIso = filterDateTo.trim() ? toIsoDate(filterDateTo.trim()) : fromIso;
@@ -495,7 +563,65 @@ export default function BillingScreen() {
       }
       return true;
     });
-  }, [viewMode, bookInvoices, liveApi, liveInvoices, invoices, invoiceSearch, filterDateFrom, filterDateTo]);
+  }
+
+  /** Shed + payment mode filters (summary box follows these and the date/search filter). */
+  const scopedTransactions = useMemo(
+    () =>
+      displayedInvoices.filter(
+        (invoice) =>
+          (shedFilter === "all" || invoice.unitId === shedFilter) &&
+          (modeFilter === "all" || (invoice.payMode ?? "").toLowerCase() === modeFilter),
+      ),
+    [displayedInvoices, shedFilter, modeFilter],
+  );
+  const transactionTotals = useMemo(() => summarizeTransactions(scopedTransactions), [scopedTransactions]);
+  const filteredTransactions = useMemo(() => {
+    const rows =
+      txFilter === "all"
+        ? [...scopedTransactions]
+        : scopedTransactions.filter((invoice) => transactionStatus(invoice) === txFilter);
+    const dateKey = (invoice: InvoiceRecord) => `${toIsoDate(invoice.invoiceDate) ?? ""}${invoice.createdAt}`;
+    rows.sort((a, b) => {
+      let diff = 0;
+      if (sortKey === "date") diff = dateKey(a).localeCompare(dateKey(b));
+      else if (sortKey === "party") diff = a.customerName.localeCompare(b.customerName);
+      else if (sortKey === "amount") diff = a.total - b.total;
+      else if (sortKey === "balance") diff = (a.voided ? 0 : balanceDue(a)) - (b.voided ? 0 : balanceDue(b));
+      return sortAsc ? diff : -diff;
+    });
+    return rows;
+  }, [scopedTransactions, txFilter, sortKey, sortAsc]);
+  const activeFilterCount =
+    (txFilter !== "all" ? 1 : 0) +
+    (shedFilter !== "all" ? 1 : 0) +
+    (modeFilter !== "all" ? 1 : 0) +
+    (filterDateFrom.trim() || filterDateTo.trim() ? 1 : 0);
+  const clearTransactionFilters = () => {
+    setTxFilter("all");
+    setShedFilter("all");
+    setModeFilter("all");
+    setFilterDateFrom("");
+    setFilterDateTo("");
+    setInvoiceSearch("");
+  };
+  const toggleSort = (key: TransactionSortKey) => {
+    if (sortKey === key) {
+      setSortAsc((current) => !current);
+      return;
+    }
+    setSortKey(key);
+    setSortAsc(key === "party");
+  };
+  const selectedTransaction = useMemo(
+    () => (selectedTxId ? (bookInvoices.find((invoice) => invoice.id === selectedTxId) ?? null) : null),
+    [bookInvoices, selectedTxId],
+  );
+
+  const txSettingsQuery = useMitraBillingSettings(
+    selectedTransaction?.unitId ?? null,
+    liveApi && mitraRead && Boolean(selectedTransaction?.unitId),
+  );
 
   const isLoadingBookInvoices =
     viewMode === "invoices" && liveApi && allBillingQueries.some((query) => query.isLoading);
@@ -613,17 +739,14 @@ export default function BillingScreen() {
       qtyUnit,
     });
     const billGrand = paise(gstQuote?.grand ?? total + hamaliValue + transportValue);
-    const receivedInput = amountReceived.trim();
-    const received =
-      receivedInput && Number.isFinite(Number(receivedInput))
-        ? paise(Number(receivedInput))
-        : billGrand;
-    const balance = paise(Math.max(0, billGrand - received));
-    if (received > billGrand) {
-      setMessage(t("Amount received cannot exceed the bill total."));
+    const received = receivedForStatus(payStatus, billGrand, amountReceived);
+    if (received === null) {
+      setMessage(t("For a partly paid bill, enter an amount received that is more than 0 and less than the total."));
       setMessageIsError(true);
       return;
     }
+    const balance = paise(Math.max(0, billGrand - received));
+    const savedPayMode: PayMode = payStatus === "pending" ? PENDING_PAY_MODE : payMode;
     const lineUnitPrice = billEffectiveUnitPrice({
       kind: billKind,
       rate,
@@ -654,6 +777,7 @@ export default function BillingScreen() {
         transportInr: transportValue > 0 ? transportValue : undefined,
         receivedInr: received,
         balanceDueInr: balance > 0 ? balance : undefined,
+        payMode: savedPayMode,
         accountHolder: ownerPayment.accountHolder || undefined,
         bankName: ownerPayment.bankName || undefined,
         accountNumber: ownerPayment.accountNumber || undefined,
@@ -692,7 +816,7 @@ export default function BillingScreen() {
               upi: ownerPayment.upi || undefined,
             },
           }),
-          pay_mode: "cash",
+          pay_mode: savedPayMode,
           invoice_kind: gstQuote ? "tax_invoice" : "receipt",
           ...(gstQuote
             ? {
@@ -750,18 +874,19 @@ export default function BillingScreen() {
       setPartyContact("");
       setPartyEmail("");
       setAmountReceived("");
+      setPayStatus("pending");
       setHamaliInr("");
       setTransportInr("");
       setQuantity("1");
       setUnitPrice("");
-      setMessage(t("Invoice created and saved."));
+      setMessage(t("Transaction saved. Open it from Transactions to view or share the invoice."));
       setMessageIsError(false);
     } catch (error) {
       console.error("Could not generate and save invoice.", error);
       setMessage(
         formatMitraUserMessage(error, t) ||
           getApiErrorMessage(error) ||
-          t("Could not create the invoice. Please try again."),
+          t("Could not save the transaction. Please try again."),
       );
       setMessageIsError(true);
     } finally {
@@ -823,7 +948,7 @@ export default function BillingScreen() {
   };
 
   const handleVoidInvoice = async (invoice: InvoiceRecord) => {
-    if (!liveApi || !mitraWrite || !invoice.unitId || invoice.voided) return;
+    if (!liveApi || !mitraWrite || !invoice.unitId || transactionStatus(invoice) !== "pending") return;
     const confirmVoid = async () => {
       await voidBillingInvoice(invoice.unitId!, invoice.invoiceNumber);
       void qc.invalidateQueries({ queryKey: ["mitra", "billing"] });
@@ -843,6 +968,69 @@ export default function BillingScreen() {
       { text: t("No"), style: "cancel" },
       { text: t("Yes, cancel"), style: "destructive", onPress: () => void confirmVoid() },
     ]);
+  };
+
+  const handleRecordPayment = async (invoice: InvoiceRecord) => {
+    if (!liveApi || !mitraWrite || !invoice.unitId || invoice.voided) return;
+    const blocker = paymentUpdateBlocker(invoice.lines, txSettingsQuery.data);
+    if (blocker) {
+      setMessage(t(blocker));
+      setMessageIsError(true);
+      return;
+    }
+    const due = balanceDue(invoice);
+    const amount = updateTo === "paid" ? due : paise(Number(paymentInput.trim()));
+    if (updateTo === "partial" && (!paymentInput.trim() || !Number.isFinite(amount) || amount <= 0 || amount >= due)) {
+      setMessage(t("For a part payment, enter an amount more than 0 and less than the balance due."));
+      setMessageIsError(true);
+      return;
+    }
+    if (amount <= 0) return;
+    const updates = allocatePayment(
+      (invoice.lines ?? []).map((line) => ({ id: line.saleId, amount: line.amountInr, received: line.receivedInr })),
+      amount,
+    );
+    if (!updates.length) return;
+    setIsRecordingPayment(true);
+    setMessage("");
+    try {
+      const before = new Map((invoice.lines ?? []).map((line) => [line.saleId, line.amountInr]));
+      let totalChanged = false;
+      for (const update of updates) {
+        const saved = await updateBillingSale(invoice.unitId, update.id, {
+          received_inr: update.received,
+          pay_mode: paymentMode,
+        });
+        if (Math.abs(money(saved.amount_inr) - (before.get(update.id) ?? money(saved.amount_inr))) > 0.01) {
+          totalChanged = true;
+        }
+      }
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "profit"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
+      setPaymentInput("");
+      if (totalChanged) {
+        setMessage(t("Payment saved, but the server changed the bill total. Please check this bill."));
+        setMessageIsError(true);
+      } else {
+        setMessage(updateTo === "paid" ? t("Marked as paid.") : t("Part payment recorded."));
+        setMessageIsError(false);
+      }
+    } catch (error) {
+      setMessage(
+        formatMitraUserMessage(error, t) || getApiErrorMessage(error) || t("Could not record the payment. Please try again."),
+      );
+      setMessageIsError(true);
+    } finally {
+      setIsRecordingPayment(false);
+    }
+  };
+
+  const openTransaction = (invoice: InvoiceRecord) => {
+    setMessage("");
+    setPaymentInput("");
+    setUpdateTo("paid");
+    setSelectedTxId(invoice.id);
   };
 
   const handleShareInvoice = async (invoice: InvoiceRecord) => {
@@ -900,6 +1088,12 @@ export default function BillingScreen() {
   } as const;
 
   const profit = profitQuery.data;
+  const backLabel =
+    viewMode === "invoices"
+      ? selectedTxId
+        ? t("Back to transactions")
+        : t("Back to create bill")
+      : t("Back to dashboard");
 
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
@@ -910,10 +1104,15 @@ export default function BillingScreen() {
       >
         <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center" }}>
           <Pressable
-            accessibilityLabel={viewMode === "invoices" ? t("Back to create bill") : t("Back to dashboard")}
+            accessibilityLabel={backLabel}
             accessibilityRole="button"
             className="mb-4 self-start cursor-pointer"
             onPress={() => {
+              setMessage("");
+              if (viewMode === "invoices" && selectedTxId) {
+                setSelectedTxId(null);
+                return;
+              }
               if (viewMode === "invoices") {
                 setViewMode("create");
                 return;
@@ -924,7 +1123,7 @@ export default function BillingScreen() {
           >
             <Ionicons color="#14532D" name="arrow-back" size={18} />
             <Text style={{ marginLeft: 7, color: "#14532D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-              {viewMode === "invoices" ? t("Back to create bill") : t("Back to dashboard")}
+              {backLabel}
             </Text>
           </Pressable>
 
@@ -932,16 +1131,21 @@ export default function BillingScreen() {
             title="Bill Book"
             subtitle={
               viewMode === "invoices"
-                ? "Search and open saved invoices by party or date."
-                : "Create eggs, litter, culls, or gunny bag bills, then share a watermarked PDF."
+                ? "Track paid, partly paid, and pending bills. Open a transaction to view or share its invoice."
+                : "Create eggs, litter, culls, or gunny bag bills with their payment status. The invoice is saved inside each transaction."
             }
             tone="navy"
             trailing={
               viewMode === "create" ? (
                 <Pressable
-                  accessibilityLabel={t("Invoices")}
+                  accessibilityLabel={t("Transactions")}
                   accessibilityRole="button"
-                  onPress={() => setViewMode("invoices")}
+                  className="cursor-pointer"
+                  onPress={() => {
+                    setMessage("");
+                    setSelectedTxId(null);
+                    setViewMode("invoices");
+                  }}
                   style={{
                     minHeight: 40,
                     borderRadius: 12,
@@ -952,7 +1156,7 @@ export default function BillingScreen() {
                     justifyContent: "center",
                   }}
                 >
-                  <Text style={{ color: "#1D4ED8", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{t("Invoices")}</Text>
+                  <Text style={{ color: "#1D4ED8", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{t("Transactions")}</Text>
                 </Pressable>
               ) : undefined
             }
@@ -972,7 +1176,7 @@ export default function BillingScreen() {
             />
           ) : (
             <>
-              {liveApi && profit ? (
+              {liveApi && profit && viewMode === "create" ? (
                 <View
                   style={{
                     marginBottom: 16,
@@ -1003,8 +1207,329 @@ export default function BillingScreen() {
                 </View>
               ) : null}
 
-              {viewMode === "invoices" ? (
+              {viewMode === "invoices" && selectedTransaction ? (
                 <View style={{ gap: 14 }}>
+                  {(() => {
+                    const tx = selectedTransaction;
+                    const status = transactionStatus(tx);
+                    const due = balanceDue(tx);
+                    const received = tx.receivedInr ?? tx.total;
+                    const canUpdate = liveApi && mitraWrite && Boolean(tx.unitId) && !tx.voided && due > 0;
+                    const updateBlocker = canUpdate ? paymentUpdateBlocker(tx.lines, txSettingsQuery.data) : null;
+                    const busy = sharingInvoiceId !== null;
+                    const rowText = { color: colors.ink, fontFamily: "Poppins_400Regular", fontSize: 12 } as const;
+                    const labelText = { color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 } as const;
+                    const actions: Array<{
+                      key: string;
+                      label: string;
+                      icon: keyof typeof Ionicons.glyphMap;
+                      fg: string;
+                      bg: string;
+                      onPress: () => void;
+                    }> = [
+                      { key: "open", label: "Open PDF", icon: "document-text-outline", fg: "#14532D", bg: "#EAF8EC", onPress: () => void handleOpenInvoice(tx) },
+                      { key: "share", label: "Share", icon: "share-outline", fg: "#1D4ED8", bg: "#EFF6FF", onPress: () => void handleShareInvoice(tx) },
+                      { key: "whatsapp", label: "WhatsApp", icon: "logo-whatsapp", fg: "#15803D", bg: "#DCFCE7", onPress: () => void shareInvoiceByChannel(tx, "whatsapp") },
+                      { key: "email", label: "Email", icon: "mail-outline", fg: "#B45309", bg: "#FEF3C7", onPress: () => void shareInvoiceByChannel(tx, "email") },
+                    ];
+                    return (
+                      <>
+                        <View
+                          style={{
+                            borderWidth: 1,
+                            borderColor: colors.line,
+                            borderRadius: 18,
+                            backgroundColor: colors.card,
+                            padding: 16,
+                            gap: 10,
+                          }}
+                        >
+                          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 10 }}>
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
+                                {tx.customerName}
+                              </Text>
+                              <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                {tx.invoiceNumber} · {tx.invoiceDate}
+                                {tx.businessName ? ` · ${tx.businessName}` : ""}
+                                {tx.sellerShed ? ` · ${tx.sellerShed}` : ""}
+                              </Text>
+                            </View>
+                            <TransactionStatusBadge status={status} />
+                          </View>
+
+                          <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 6 }}>
+                            {tx.items.map((item, index) => (
+                              <View key={`${item.description}-${index}`} style={{ flexDirection: "row", justifyContent: "space-between", gap: 10 }}>
+                                <Text style={[rowText, { flex: 1 }]}>{item.description}</Text>
+                                <Text style={rowText}>{formatCurrency(paise(item.quantity * item.unitPrice), language)}</Text>
+                              </View>
+                            ))}
+                            {tx.hamaliInr ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                                <Text style={labelText}>{t("Hamali")}</Text>
+                                <Text style={rowText}>{formatCurrency(tx.hamaliInr, language)}</Text>
+                              </View>
+                            ) : null}
+                            {tx.transportInr ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                                <Text style={labelText}>{t("Transport")}</Text>
+                                <Text style={rowText}>{formatCurrency(tx.transportInr, language)}</Text>
+                              </View>
+                            ) : null}
+                            {tx.gst ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                                <Text style={labelText}>
+                                  {t("GST")} {tx.gst.ratePct}%
+                                </Text>
+                                <Text style={rowText}>{formatCurrency(tx.gst.totalTax, language)}</Text>
+                              </View>
+                            ) : null}
+                          </View>
+
+                          <View style={{ borderRadius: 14, backgroundColor: colors.cardSoft, padding: 12, gap: 6 }}>
+                            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                              <Text style={labelText}>{t("Bill total")}</Text>
+                              <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
+                                {formatCurrency(tx.total, language)}
+                              </Text>
+                            </View>
+                            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                              <Text style={labelText}>{t("Received")}</Text>
+                              <Text style={{ color: "#166534", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                {formatCurrency(tx.voided ? 0 : received, language)}
+                              </Text>
+                            </View>
+                            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                              <Text style={labelText}>{t("Balance due")}</Text>
+                              <Text
+                                style={{
+                                  color: due > 0 && !tx.voided ? "#B91C1C" : colors.ink,
+                                  fontFamily: "Poppins_600SemiBold",
+                                  fontSize: 12,
+                                }}
+                              >
+                                {formatCurrency(tx.voided ? 0 : due, language)}
+                              </Text>
+                            </View>
+                            {payModeLabel(tx.payMode) ? (
+                              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                                <Text style={labelText}>{t("Payment mode")}</Text>
+                                <Text style={rowText}>{t(payModeLabel(tx.payMode))}</Text>
+                              </View>
+                            ) : null}
+                          </View>
+                        </View>
+
+                        <View
+                          style={{
+                            borderWidth: 1,
+                            borderColor: colors.line,
+                            borderRadius: 18,
+                            backgroundColor: colors.card,
+                            padding: 16,
+                            gap: 10,
+                          }}
+                        >
+                          <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{t("Invoice")}</Text>
+                          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                            {actions.map((action) => (
+                              <Pressable
+                                key={action.key}
+                                accessibilityLabel={`${t(action.label)} ${tx.invoiceNumber}`}
+                                accessibilityRole="button"
+                                className="cursor-pointer"
+                                disabled={busy}
+                                onPress={action.onPress}
+                                style={{
+                                  minHeight: 40,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  borderRadius: 12,
+                                  backgroundColor: action.bg,
+                                  paddingHorizontal: 12,
+                                  opacity: busy ? 0.55 : 1,
+                                }}
+                              >
+                                <Ionicons color={action.fg} name={action.icon} size={17} />
+                                <Text style={{ marginLeft: 6, color: action.fg, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                  {t(action.label)}
+                                </Text>
+                              </Pressable>
+                            ))}
+                          </View>
+                        </View>
+
+                        {!tx.voided && due > 0 ? (
+                          <View
+                            style={{
+                              borderWidth: 1,
+                              borderColor: colors.line,
+                              borderRadius: 18,
+                              backgroundColor: colors.card,
+                              padding: 16,
+                              gap: 10,
+                            }}
+                          >
+                            <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                              {t("Update payment status")}
+                            </Text>
+                            {canUpdate && !updateBlocker ? (
+                              <>
+                                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                                  {(["paid", "partial"] as const).map((option) => {
+                                    const active = option === updateTo;
+                                    const tone = statusColors(option, isDark);
+                                    return (
+                                      <Pressable
+                                        key={option}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                        className="cursor-pointer"
+                                        onPress={() => {
+                                          setUpdateTo(option);
+                                          if (option === "paid") setPaymentInput("");
+                                        }}
+                                        style={{
+                                          minHeight: 34,
+                                          borderRadius: 999,
+                                          borderWidth: 1,
+                                          borderColor: active ? tone.border : colors.line,
+                                          backgroundColor: active ? tone.bg : colors.card,
+                                          paddingHorizontal: 14,
+                                          justifyContent: "center",
+                                        }}
+                                      >
+                                        <Text style={{ color: active ? tone.fg : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                          {option === "paid" ? t("Paid") : t("Partially paid")}
+                                        </Text>
+                                      </Pressable>
+                                    );
+                                  })}
+                                </View>
+                                {updateTo === "partial" ? (
+                                  <TextInput
+                                    accessibilityLabel={t("Amount received now")}
+                                    keyboardType="decimal-pad"
+                                    onChangeText={(value) => setPaymentInput(value.replace(/[^\d.]/g, ""))}
+                                    placeholder={`${t("Amount received now")} (${t("less than")} ${formatCurrency(due, language)})`}
+                                    placeholderTextColor="#94A3B8"
+                                    style={fieldStyle}
+                                    value={paymentInput}
+                                  />
+                                ) : (
+                                  <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                    {t("Records the remaining")} {formatCurrency(due, language)} {t("as received.")}
+                                  </Text>
+                                )}
+                                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                                  {RECEIVED_PAY_MODES.map((mode) => {
+                                    const active = mode.id === paymentMode;
+                                    return (
+                                      <Pressable
+                                        key={mode.id}
+                                        accessibilityRole="button"
+                                        accessibilityState={{ selected: active }}
+                                        className="cursor-pointer"
+                                        onPress={() => setPaymentMode(mode.id)}
+                                        style={{
+                                          minHeight: 32,
+                                          borderRadius: 999,
+                                          borderWidth: 1,
+                                          borderColor: active ? "#1D4ED8" : colors.line,
+                                          backgroundColor: active ? "#EFF6FF" : colors.card,
+                                          paddingHorizontal: 12,
+                                          justifyContent: "center",
+                                        }}
+                                      >
+                                        <Text style={{ color: active ? "#1D4ED8" : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>
+                                          {t(mode.label)}
+                                        </Text>
+                                      </Pressable>
+                                    );
+                                  })}
+                                </View>
+                                <Button
+                                  accessibilityLabel={t("Update status")}
+                                  label={updateTo === "paid" ? t("Mark as paid") : t("Save part payment")}
+                                  loading={isRecordingPayment}
+                                  onPress={() => void handleRecordPayment(tx)}
+                                />
+                              </>
+                            ) : (
+                              <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                {updateBlocker
+                                  ? t(updateBlocker)
+                                  : t("You can update the payment status here once you have write access to Farm Mitra.")}
+                              </Text>
+                            )}
+                          </View>
+                        ) : null}
+
+                        {message ? (
+                          <Text
+                            accessibilityLiveRegion="polite"
+                            style={{ color: messageIsError ? "#B91C1C" : "#166534", fontFamily: "Poppins_400Regular", fontSize: 12 }}
+                          >
+                            {t(message)}
+                          </Text>
+                        ) : null}
+
+                        {liveApi && mitraWrite && tx.unitId && status === "pending" ? (
+                          <Pressable
+                            accessibilityLabel={`${t("Cancel invoice")} ${tx.invoiceNumber}`}
+                            accessibilityRole="button"
+                            className="cursor-pointer"
+                            onPress={() => void handleVoidInvoice(tx)}
+                            style={{
+                              minHeight: 44,
+                              flexDirection: "row",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              borderRadius: 12,
+                              borderWidth: 1,
+                              borderColor: "#FCA5A5",
+                              backgroundColor: "#FEF2F2",
+                            }}
+                          >
+                            <Ionicons color="#B91C1C" name="close-circle-outline" size={17} />
+                            <Text style={{ marginLeft: 6, color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                              {t("Cancel invoice")}
+                            </Text>
+                          </Pressable>
+                        ) : null}
+                      </>
+                    );
+                  })()}
+                </View>
+              ) : viewMode === "invoices" ? (
+                <View style={{ gap: 14 }}>
+                  <View
+                    style={{
+                      borderWidth: 1,
+                      borderColor: colors.line,
+                      borderRadius: 16,
+                      backgroundColor: colors.card,
+                      padding: 14,
+                      flexDirection: "row",
+                      flexWrap: "wrap",
+                      gap: 12,
+                    }}
+                  >
+                    {[
+                      { key: "billed", label: t("Total billed"), value: transactionTotals.billed, color: colors.primary },
+                      { key: "received", label: t("Received"), value: transactionTotals.received, color: "#166534" },
+                      { key: "pending", label: t("Pending dues"), value: transactionTotals.pending, color: "#B91C1C" },
+                    ].map((card) => (
+                      <View key={card.key} style={{ minWidth: 110, flexGrow: 1 }}>
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>{card.label}</Text>
+                        <Text style={{ marginTop: 2, color: card.color, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
+                          {formatCurrency(card.value, language)}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+
                   <View
                     style={{
                       borderWidth: 1,
@@ -1015,130 +1540,292 @@ export default function BillingScreen() {
                       gap: 12,
                     }}
                   >
-                    <TextInput
-                      accessibilityLabel={t("Search invoices")}
-                      onChangeText={setInvoiceSearch}
-                      placeholder={t("Search invoice or party")}
-                      placeholderTextColor="#94A3B8"
-                      style={fieldStyle}
-                      value={invoiceSearch}
-                    />
-                    <View style={{ flexDirection: isWideLayout ? "row" : "column", gap: 10 }}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ marginBottom: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                          {t("From date")}
-                        </Text>
-                        <TextInput
-                          accessibilityLabel={t("From date")}
-                          keyboardType="number-pad"
-                          onChangeText={(value) => setFilterDateFrom(maskBillDate(value))}
-                          placeholder="dd/mm/yyyy"
-                          placeholderTextColor="#94A3B8"
-                          style={fieldStyle}
-                          value={filterDateFrom}
-                        />
-                      </View>
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ marginBottom: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                          {t("To date")}
-                        </Text>
-                        <TextInput
-                          accessibilityLabel={t("To date")}
-                          keyboardType="number-pad"
-                          onChangeText={(value) => setFilterDateTo(maskBillDate(value))}
-                          placeholder="dd/mm/yyyy"
-                          placeholderTextColor="#94A3B8"
-                          style={fieldStyle}
-                          value={filterDateTo}
-                        />
-                      </View>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                      <TextInput
+                        accessibilityLabel={t("Search transactions")}
+                        onChangeText={setInvoiceSearch}
+                        placeholder={t("Search invoice or party")}
+                        placeholderTextColor="#94A3B8"
+                        style={[fieldStyle, { flex: 1 }]}
+                        value={invoiceSearch}
+                      />
                     </View>
-                    <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                      {t("Leave To date empty to filter one day. Use both for a date range.")}
-                    </Text>
+
+                    <View style={{ gap: 12 }}>
+                        <View style={{ flexDirection: isWideLayout ? "row" : "column", gap: 10 }}>
+                          <View style={{ flex: 1 }}>
+                            <BillBookOverlaySelect
+                              label={t("Status")}
+                              value={txFilter}
+                              options={TRANSACTION_FILTERS.map((item) => ({ id: item.id, label: t(item.label) }))}
+                              placeholder={t("All statuses")}
+                              onChange={(id) => setTxFilter(id as TransactionFilter)}
+                            />
+                          </View>
+                          {liveApi && allShedIds.length > 1 ? (
+                            <View style={{ flex: 1 }}>
+                              <BillBookOverlaySelect
+                                label={t("Shed")}
+                                value={shedFilter}
+                                options={[
+                                  { id: "all", label: t("All sheds") },
+                                  ...farms.flatMap((farm) =>
+                                    farm.sheds.map((shed) => ({
+                                      id: shed.id,
+                                      label: farms.length > 1 ? `${farm.name} · ${shed.name}` : shed.name,
+                                    })),
+                                  ),
+                                ]}
+                                placeholder={t("All sheds")}
+                                onChange={setShedFilter}
+                              />
+                            </View>
+                          ) : null}
+                          <View style={{ flex: 1 }}>
+                            <BillBookOverlaySelect
+                              label={t("Payment mode")}
+                              value={modeFilter}
+                              options={TRANSACTION_PAY_MODE_FILTERS.map((item) => ({ id: item.id, label: t(item.label) }))}
+                              placeholder={t("All modes")}
+                              onChange={setModeFilter}
+                            />
+                          </View>
+                        </View>
+                        <View style={{ flexDirection: isWideLayout ? "row" : "column", gap: 10 }}>
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ marginBottom: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                              {t("From date")}
+                            </Text>
+                            <TextInput
+                              accessibilityLabel={t("From date")}
+                              keyboardType="number-pad"
+                              onChangeText={(value) => setFilterDateFrom(maskBillDate(value))}
+                              placeholder="dd/mm/yyyy"
+                              placeholderTextColor="#94A3B8"
+                              style={fieldStyle}
+                              value={filterDateFrom}
+                            />
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Text style={{ marginBottom: 6, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                              {t("To date")}
+                            </Text>
+                            <TextInput
+                              accessibilityLabel={t("To date")}
+                              keyboardType="number-pad"
+                              onChangeText={(value) => setFilterDateTo(maskBillDate(value))}
+                              placeholder="dd/mm/yyyy"
+                              placeholderTextColor="#94A3B8"
+                              style={fieldStyle}
+                              value={filterDateTo}
+                            />
+                          </View>
+                        </View>
+                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+                          <Text style={{ flex: 1, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                            {t("Leave To date empty to filter one day. Use both for a date range.")}
+                          </Text>
+                          <Pressable
+                            accessibilityLabel={t("Clear filters")}
+                            accessibilityRole="button"
+                            className="cursor-pointer"
+                            onPress={clearTransactionFilters}
+                            style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: 10 }}
+                          >
+                            <Text style={{ color: "#B91C1C", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                              {t("Clear filters")}
+                            </Text>
+                          </Pressable>
+                        </View>
+                    </View>
                   </View>
+
+                  {message ? (
+                    <Text
+                      accessibilityLiveRegion="polite"
+                      style={{ color: messageIsError ? "#B91C1C" : "#166534", fontFamily: "Poppins_400Regular", fontSize: 12 }}
+                    >
+                      {t(message)}
+                    </Text>
+                  ) : null}
 
                   {isLoadingInvoices || isLoadingBookInvoices ? (
                     <View style={{ alignItems: "center", padding: 24 }}>
                       <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                        {t("Loading invoices")}
+                        {t("Loading transactions")}
                       </Text>
                     </View>
-                  ) : displayedInvoices.length ? (
-                    <View style={{ gap: 10 }}>
-                      {displayedInvoices.map((invoice) => (
+                  ) : filteredTransactions.length ? (
+                    (() => {
+                      const showShed = liveApi && allShedIds.length > 1;
+                      const columns: Array<{
+                        key: string;
+                        label: string;
+                        width?: number;
+                        flex?: number;
+                        align?: "left" | "right";
+                        sort?: TransactionSortKey;
+                      }> = [
+                        { key: "no", label: "#", width: 44 },
+                        { key: "invoice", label: t("Invoice no"), width: 160 },
+                        { key: "party", label: t("Party"), flex: 1, sort: "party" },
+                        { key: "date", label: t("Date"), width: 100, sort: "date" },
+                        ...(showShed ? [{ key: "shed", label: t("Shed"), width: 110 }] : []),
+                        { key: "amount", label: t("Amount"), width: 115, align: "right" as const, sort: "amount" as const },
+                        { key: "received", label: t("Received"), width: 115, align: "right" as const },
+                        { key: "balance", label: t("Balance"), width: 115, align: "right" as const, sort: "balance" as const },
+                        { key: "mode", label: t("Mode"), width: 80 },
+                        { key: "status", label: t("Status"), width: 125 },
+                      ];
+                      const tableWidth = Math.max(contentWidth - 2, showShed ? 1100 : 990);
+                      const cell = (column: (typeof columns)[number]) => ({
+                        width: column.width,
+                        flex: column.flex,
+                        minWidth: column.flex ? 150 : undefined,
+                        paddingHorizontal: 8,
+                        alignItems: column.align === "right" ? ("flex-end" as const) : ("flex-start" as const),
+                      });
+                      const cellText = { color: colors.ink, fontFamily: "Poppins_400Regular", fontSize: 12 } as const;
+                      return (
                         <View
-                          key={invoice.id}
                           style={{
-                            flexDirection: "row",
-                            alignItems: "center",
                             borderWidth: 1,
                             borderColor: colors.line,
-                            borderRadius: 18,
+                            borderRadius: 16,
                             backgroundColor: colors.card,
-                            padding: 14,
+                            overflow: "hidden",
                           }}
                         >
-                          <Pressable
-                            accessibilityLabel={`${t("Open invoice PDF")} ${invoice.invoiceNumber}`}
-                            accessibilityRole="button"
-                            className="flex-1 cursor-pointer"
-                            onPress={() => void handleOpenInvoice(invoice)}
-                            style={{ minHeight: 52, flexDirection: "row", alignItems: "center" }}
-                          >
-                            <View
-                              style={{
-                                width: 42,
-                                height: 42,
-                                alignItems: "center",
-                                justifyContent: "center",
-                                borderRadius: 13,
-                                backgroundColor: "#EAF8EC",
-                              }}
-                            >
-                              <Ionicons color="#14532D" name="document-text-outline" size={21} />
-                            </View>
-                            <View style={{ flex: 1, minWidth: 0, marginLeft: 11 }}>
-                              <Text
-                                numberOfLines={1}
-                                style={{ color: colors.primary, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}
+                          <ScrollView horizontal showsHorizontalScrollIndicator>
+                            <View style={{ width: tableWidth }}>
+                              <View
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  minHeight: 44,
+                                  backgroundColor: colors.cardSoft,
+                                  borderBottomWidth: 1,
+                                  borderBottomColor: colors.line,
+                                  paddingHorizontal: 8,
+                                }}
                               >
-                                {invoice.invoiceNumber} · {invoice.customerName}
-                              </Text>
-                              <Text style={{ marginTop: 3, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-                                {formatInvoiceDate(invoice.createdAt)} · {formatCurrency(invoice.total, language)}
-                                {invoice.businessName ? ` · ${invoice.businessName}` : ""}
-                              </Text>
+                                {columns.map((column) => {
+                                  const active = column.sort && column.sort === sortKey;
+                                  const label = (
+                                    <Text style={{ color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>
+                                      {column.label.toUpperCase()}
+                                      {active ? (sortAsc ? " ▲" : " ▼") : column.sort ? " ⇅" : ""}
+                                    </Text>
+                                  );
+                                  return column.sort ? (
+                                    <Pressable
+                                      key={column.key}
+                                      accessibilityLabel={`${t("Sort by")} ${column.label}`}
+                                      accessibilityRole="button"
+                                      className="cursor-pointer"
+                                      onPress={() => toggleSort(column.sort!)}
+                                      style={cell(column)}
+                                    >
+                                      {label}
+                                    </Pressable>
+                                  ) : (
+                                    <View key={column.key} style={cell(column)}>
+                                      {label}
+                                    </View>
+                                  );
+                                })}
+                              </View>
+                              {filteredTransactions.map((invoice, index) => {
+                                const status = transactionStatus(invoice);
+                                const due = invoice.voided ? 0 : balanceDue(invoice);
+                                const received = invoice.voided ? 0 : (invoice.receivedInr ?? invoice.total);
+                                const values: Record<string, ReactNode> = {
+                                  no: <Text style={[cellText, { color: colors.muted }]}>{index + 1}</Text>,
+                                  invoice: (
+                                    <Text numberOfLines={1} style={[cellText, { color: "#1D4ED8", fontFamily: "Poppins_500Medium" }]}>
+                                      {invoice.invoiceNumber}
+                                    </Text>
+                                  ),
+                                  party: (
+                                    <Text numberOfLines={1} style={[cellText, { fontFamily: "Poppins_600SemiBold" }]}>
+                                      {invoice.customerName}
+                                      {invoice.items.length > 1 ? (
+                                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+                                          {`  ${invoice.items.length} ${t("items")}`}
+                                        </Text>
+                                      ) : null}
+                                    </Text>
+                                  ),
+                                  date: <Text style={cellText}>{invoice.invoiceDate}</Text>,
+                                  shed: (
+                                    <Text numberOfLines={1} style={cellText}>
+                                      {invoice.sellerShed || "—"}
+                                    </Text>
+                                  ),
+                                  amount: (
+                                    <Text style={[cellText, { fontFamily: "Poppins_600SemiBold" }]}>
+                                      {formatCurrency(invoice.total, language)}
+                                    </Text>
+                                  ),
+                                  received: <Text style={[cellText, { color: "#166534" }]}>{formatCurrency(received, language)}</Text>,
+                                  balance: (
+                                    <Text style={[cellText, { color: due > 0 ? "#B91C1C" : colors.muted }]}>
+                                      {formatCurrency(due, language)}
+                                    </Text>
+                                  ),
+                                  mode: <Text style={cellText}>{payModeLabel(invoice.payMode) ? t(payModeLabel(invoice.payMode)) : "—"}</Text>,
+                                  status: <TransactionStatusBadge status={status} />,
+                                };
+                                return (
+                                  <Pressable
+                                    key={invoice.id}
+                                    accessibilityLabel={`${t("Open transaction")} ${invoice.invoiceNumber}`}
+                                    accessibilityRole="button"
+                                    className="cursor-pointer"
+                                    onPress={() => openTransaction(invoice)}
+                                    onHoverIn={() => setHoveredTxId(invoice.id)}
+                                    onHoverOut={() => setHoveredTxId((current) => (current === invoice.id ? null : current))}
+                                    style={{
+                                      flexDirection: "row",
+                                      alignItems: "center",
+                                      minHeight: 48,
+                                      paddingHorizontal: 8,
+                                      borderBottomWidth: index === filteredTransactions.length - 1 ? 0 : 1,
+                                      borderBottomColor: colors.line,
+                                      backgroundColor: hoveredTxId === invoice.id ? colors.cardSoft : colors.card,
+                                      opacity: invoice.voided ? 0.6 : 1,
+                                    }}
+                                  >
+                                    {columns.map((column) => (
+                                      <View key={column.key} style={cell(column)}>
+                                        {values[column.key]}
+                                      </View>
+                                    ))}
+                                  </Pressable>
+                                );
+                              })}
                             </View>
-                            <Text style={{ marginRight: 8, color: "#16A34A", fontFamily: "Poppins_600SemiBold", fontSize: 10 }}>
-                              {t("Open PDF")}
-                            </Text>
-                          </Pressable>
-                          <Pressable
-                            accessibilityLabel={`${t("Share invoice")} ${invoice.invoiceNumber}`}
-                            accessibilityRole="button"
-                            className="cursor-pointer"
-                            disabled={sharingInvoiceId !== null}
-                            onPress={() => void handleShareInvoice(invoice)}
+                          </ScrollView>
+                          <View
                             style={{
-                              width: 42,
-                              height: 42,
-                              alignItems: "center",
-                              justifyContent: "center",
-                              borderRadius: 13,
-                              backgroundColor: "#EFF6FF",
+                              borderTopWidth: 1,
+                              borderTopColor: colors.line,
+                              paddingHorizontal: 14,
+                              paddingVertical: 10,
                             }}
                           >
-                            <Ionicons color="#1D4ED8" name="share-outline" size={19} />
-                          </Pressable>
+                            <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                              {filteredTransactions.length} {t("of")} {displayedInvoices.length} {t("transactions")}
+                            </Text>
+                          </View>
                         </View>
-                      ))}
-                    </View>
+                      );
+                    })()
                   ) : (
                     <EmptyState
                       icon="receipt-outline"
-                      title="No invoices yet"
-                      description="Created invoices will be saved here so you can open or share them later."
+                      title={displayedInvoices.length ? "No transactions match these filters" : "No transactions yet"}
+                      description="Saved bills appear here with their payment status. Open one to view or share its invoice."
                     />
                   )}
                 </View>
@@ -1179,7 +1866,7 @@ export default function BillingScreen() {
                         {t("Create a bill")}
                       </Text>
                       <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                        {t("Pick a bill type, fill party details, then save the invoice.")}
+                        {t("Pick a bill type, fill party and payment details, then save the transaction.")}
                       </Text>
                     </View>
                   </View>
@@ -1518,24 +2205,114 @@ export default function BillingScreen() {
                       </View>
                     </View>
 
-                    <View>
-                      <Text style={{ marginBottom: 7, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                        {t("Amount received (₹)")}
-                      </Text>
-                      <TextInput
-                        accessibilityLabel={t("Amount received")}
-                        keyboardType="decimal-pad"
-                        onChangeText={(value) => setAmountReceived(value.replace(/[^\d.]/g, ""))}
-                        placeholder={t("Leave blank for full payment")}
-                        placeholderTextColor="#94A3B8"
-                        style={fieldStyle}
-                        value={amountReceived}
-                      />
-                      {previewBalanceDue > 0 ? (
-                        <Text style={{ marginTop: 6, color: "#B45309", fontFamily: "Poppins_500Medium", fontSize: 11 }}>
+                    <View
+                      style={{
+                        borderWidth: 1,
+                        borderColor: colors.line,
+                        borderRadius: 14,
+                        backgroundColor: colors.cardSoft,
+                        padding: 12,
+                        gap: 10,
+                      }}
+                    >
+                      <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{t("Payment")}</Text>
+                      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                        {PAYMENT_STATUS_OPTIONS.map((option) => {
+                          const active = option.id === payStatus;
+                          const tone = statusColors(option.id, isDark);
+                          return (
+                            <Pressable
+                              key={option.id}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: active }}
+                              className="cursor-pointer"
+                              onPress={() => {
+                                setPayStatus(option.id);
+                                if (option.id !== "partial") setAmountReceived("");
+                              }}
+                              style={{
+                                minHeight: 34,
+                                borderRadius: 999,
+                                borderWidth: 1,
+                                borderColor: active ? tone.border : colors.line,
+                                backgroundColor: active ? tone.bg : colors.card,
+                                paddingHorizontal: 14,
+                                justifyContent: "center",
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  color: active ? tone.fg : colors.ink,
+                                  fontFamily: "Poppins_600SemiBold",
+                                  fontSize: 12,
+                                }}
+                              >
+                                {t(option.label)}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                      {payStatus === "partial" ? (
+                        <TextInput
+                          accessibilityLabel={t("Amount received")}
+                          keyboardType="decimal-pad"
+                          onChangeText={(value) => setAmountReceived(value.replace(/[^\d.]/g, ""))}
+                          placeholder={t("Amount received (₹)")}
+                          placeholderTextColor="#94A3B8"
+                          style={fieldStyle}
+                          value={amountReceived}
+                        />
+                      ) : null}
+                      {payStatus !== "pending" ? (
+                        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                          {RECEIVED_PAY_MODES.map((mode) => {
+                            const active = mode.id === payMode;
+                            return (
+                              <Pressable
+                                key={mode.id}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected: active }}
+                                className="cursor-pointer"
+                                onPress={() => setPayMode(mode.id)}
+                                style={{
+                                  minHeight: 32,
+                                  borderRadius: 999,
+                                  borderWidth: 1,
+                                  borderColor: active ? "#1D4ED8" : colors.line,
+                                  backgroundColor: active ? "#EFF6FF" : colors.card,
+                                  paddingHorizontal: 12,
+                                  justifyContent: "center",
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    color: active ? "#1D4ED8" : colors.ink,
+                                    fontFamily: "Poppins_600SemiBold",
+                                    fontSize: 11,
+                                  }}
+                                >
+                                  {t(mode.label)}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                      ) : null}
+                      <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                          {t("Received")}: {formatCurrency(previewReceived, language)}
+                        </Text>
+                        <Text
+                          style={{
+                            color: previewBalanceDue > 0 ? "#B45309" : colors.muted,
+                            fontFamily: "Poppins_500Medium",
+                            fontSize: 11,
+                          }}
+                        >
                           {t("Balance due")}: {formatCurrency(previewBalanceDue, language)}
                         </Text>
-                      ) : null}
+                      </View>
                     </View>
                   </View>
 
@@ -1659,8 +2436,8 @@ export default function BillingScreen() {
                   ) : null}
                   <View style={{ marginTop: 18 }}>
                     <Button
-                      accessibilityLabel={t("Create and save invoice")}
-                      label={t("Create invoice")}
+                      accessibilityLabel={t("Save transaction")}
+                      label={t("Save transaction")}
                       loading={isCreating}
                       onPress={() => void createInvoice()}
                     />
@@ -1676,7 +2453,7 @@ export default function BillingScreen() {
                   }}
                 >
                   <Text style={{ marginBottom: 12, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {accountName && accountShed ? `${accountName} · ${accountShed}` : t("Recent invoices")}
+                    {accountName && accountShed ? `${accountName} · ${accountShed}` : t("Recent transactions")}
                   </Text>
                   {isLoadingInvoices ? (
                     <View style={{ alignItems: "center", padding: 24 }}>
@@ -1729,17 +2506,19 @@ export default function BillingScreen() {
                                 {formatInvoiceDate(invoice.createdAt)} ·{" "}
                                 {formatCurrency(invoice.total, language)}
                                 {invoice.items.length > 1 ? ` · ${invoice.items.length} ${t("items")}` : ""}
-                                {invoice.voided ? ` · ${t("Cancelled")}` : ""}
-                                {invoice.balanceDueInr && invoice.balanceDueInr > 0
-                                  ? ` · ${t("Due")} ${formatCurrency(invoice.balanceDueInr, language)}`
+                                {!invoice.voided && balanceDue(invoice) > 0
+                                  ? ` · ${t("Due")} ${formatCurrency(balanceDue(invoice), language)}`
                                   : ""}
                               </Text>
+                              <View style={{ marginTop: 5 }}>
+                                <TransactionStatusBadge status={transactionStatus(invoice)} />
+                              </View>
                             </View>
                             <Text style={{ marginRight: 8, color: "#16A34A", fontFamily: "Poppins_600SemiBold", fontSize: 10 }}>
                               {t("Open PDF")}
                             </Text>
                           </Pressable>
-                          {liveApi && mitraWrite && invoice.unitId && !invoice.voided ? (
+                          {liveApi && mitraWrite && invoice.unitId && transactionStatus(invoice) === "pending" ? (
                             <Pressable
                               accessibilityLabel={`${t("Cancel invoice")} ${invoice.invoiceNumber}`}
                               accessibilityRole="button"

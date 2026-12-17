@@ -7,7 +7,7 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { DEMO_BOOKINGS } from "../../../utils/demoData";
-import { useAppLayout } from "../../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { useLanguage } from "../../../utils/i18n";
@@ -102,7 +102,7 @@ export default function ServiceBookingScreen() {
     return new Date(date.getFullYear(), date.getMonth(), 1);
   });
   const [demoRequests, setDemoRequests] = useState<DemoRequest[]>([]);
-  const contentWidth = Math.min(width - 36, 900);
+  const contentWidth = pageContentWidth(width);
   const weekdays = Array.from({ length: 7 }, (_, index) =>
     new Intl.DateTimeFormat(`${language}-IN`, { weekday: "short" }).format(
       new Date(2023, 0, index + 1),

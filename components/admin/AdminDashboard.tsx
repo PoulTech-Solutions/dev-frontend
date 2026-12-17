@@ -26,7 +26,7 @@ import { PoultryRateAdminPanel } from "./PoultryRateAdminPanel";
 import { RawMaterialRatePanel } from "./RawMaterialRatePanel";
 import { useAdminMitraDashboard } from "../../hooks/useAdminDashboard";
 import { useAdminUsers } from "../../hooks/useAdminUsers";
-import { useAppLayout } from "../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
 import { StatusBanner } from "../ui/StatusBanner";
@@ -811,7 +811,7 @@ export function AdminDashboard({
   const canSeeBilling = canReadBillingSubscribers(user?.backendRole, user?.permissions);
   const [addUserOpen, setAddUserOpen] = useState(false);
   const farmReportsQuery = useAdminMitraDashboard(!demoMode && canSeeFarmReports, { sales_limit: 50 });
-  const contentWidth = Math.min(width - 36, 1180);
+  const contentWidth = pageContentWidth(width);
   const totalDemoSales = farms.reduce(
     (sum, farm) => sum + farm.sales.reduce((farmSum, sale) => farmSum + sale.total, 0),
     0,

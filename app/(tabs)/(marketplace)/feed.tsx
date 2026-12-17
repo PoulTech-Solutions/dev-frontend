@@ -11,7 +11,7 @@ import { FormModal } from "../../../components/ui/FormModal";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { PictureSymbol, type PictureName } from "../../../components/ui/PictureSymbol";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
-import { useAppLayout } from "../../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
 import { isMockAuthEnabled } from "../../../hooks/useAuth";
 import { useBillingPlans, useMySubscription } from "../../../hooks/usePlatformBilling";
@@ -102,7 +102,7 @@ export default function MarketplaceFeedScreen() {
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<Category>("All");
 
-  const contentWidth = Math.min(width - 36, 1180);
+  const contentWidth = pageContentWidth(width);
   const isWide = width >= 900;
   const isTablet = width >= 640;
   const columns = isWide ? 4 : isTablet ? 3 : 2;

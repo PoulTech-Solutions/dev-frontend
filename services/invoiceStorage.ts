@@ -1,5 +1,6 @@
 import { Platform } from "react-native";
 import * as FileSystem from "expo-file-system/legacy";
+import type { BillLine } from "../utils/billTransactions";
 import type { InvoiceData } from "../utils/invoiceTypes";
 
 const WEB_STORAGE_KEY = "poultech.invoices";
@@ -14,6 +15,10 @@ export interface InvoiceRecord extends InvoiceData {
   /** Live API shed for void / stock refresh. */
   unitId?: string;
   voided?: boolean;
+  /** Payment mode saved with the bill (cash, upi, bank, cheque, credit, other). */
+  payMode?: string;
+  /** Live API rows for this invoice (one per line item). */
+  lines?: BillLine[];
 }
 
 function isInvoiceRecord(value: unknown): value is InvoiceRecord {

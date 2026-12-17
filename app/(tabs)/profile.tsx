@@ -22,7 +22,7 @@ import { MainCard } from "../../components/ui/MainCard";
 import { ModuleHeader } from "../../components/ui/ModuleHeader";
 import { pageToneColor, SectionTitle, type CardTone } from "../../components/ui/SectionTitle";
 import { StatusBanner } from "../../components/ui/StatusBanner";
-import { useAppLayout } from "../../hooks/useAppLayout";
+import { pageContentWidth, useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { getAuthErrorMessage, isMockAuthEnabled } from "../../hooks/useAuth";
 import {
@@ -331,7 +331,7 @@ export default function ProfileScreen() {
   const passwordsMismatch =
     confirmPassword.length > 0 && newPassword.length > 0 && newPassword !== confirmPassword;
   const profileLocked = isInternalAccount(user?.backendRole);
-  const contentWidth = Math.min(Math.max(0, width - 36), 920);
+  const contentWidth = pageContentWidth(width);
   const localPlan = planById(planId);
   /** Only the real subscription — never fall back to plans[0] (that looked like a free “Basic”). */
   const activeLivePlan =
