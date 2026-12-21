@@ -1,5 +1,15 @@
 /** Display format: DD/MM/YYYY. Storage and API: YYYY-MM-DD. */
 
+/**
+ * YYYY-MM-DD for the device's local calendar day. `toISOString().slice(0, 10)` gives
+ * the UTC day instead: in India local midnight is still the previous day in UTC.
+ */
+export function localIsoDate(date: Date = new Date()): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
 export function digitsOnlyDate(value: string): string {
   return value.replace(/\D/g, "").slice(0, 8);
 }

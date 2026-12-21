@@ -16,6 +16,7 @@ import { MainCard } from "../../components/ui/MainCard";
 import { pageToneColor, SectionTitle, type CardTone } from "../../components/ui/SectionTitle";
 import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../hooks/useFloatingTabBar";
 import { useMarketDashboard } from "../../hooks/useMarketDashboard";
 import { useMarketDemoMode } from "../../hooks/useMarketDemoMode";
 import {
@@ -137,6 +138,7 @@ export default function DashboardScreen() {
   const { t, n } = useLanguage();
   const { width, sidebarVisible } = useAppLayout();
   const { colors: theme, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("green", isDark, theme.page);
   const user = useAuthStore((state) => state.user);
   const demoRates = useAdminDemoStore((state) => state.rates);
@@ -876,7 +878,10 @@ export default function DashboardScreen() {
           </View>
         </View>
       </ScrollView>
-      <RateTicker items={tickerItems} />
+      {/* On iPhone the tab bar floats over the bottom of the screen; keep the ticker just above it. */}
+      <View style={{ marginBottom: contentInset }}>
+        <RateTicker items={tickerItems} />
+      </View>
       {detailCard && rateDetail ? (
         <RateDetailModal
           demoRate={detailRate}

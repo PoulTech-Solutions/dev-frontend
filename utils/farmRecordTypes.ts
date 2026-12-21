@@ -1,3 +1,5 @@
+import { localIsoDate } from "./dateInput";
+
 export type LayerPeriod = "growing" | "laying";
 
 export interface ShedDailyRecord {
@@ -54,7 +56,7 @@ export interface ShedFlockBook {
 export function emptyFlockBook(overrides?: Partial<ShedFlockBook>): ShedFlockBook {
   return {
     birdType: "layer",
-    hatchDate: new Date().toISOString().slice(0, 10),
+    hatchDate: localIsoDate(),
     chicksReceived: 0,
     proprietor: "",
     henHoused: 0,

@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { PaymentGatewaySheet } from "../payments/PaymentGatewaySheet";
 import { FormModal } from "../ui/FormModal";
 import { PictureSymbol, type PictureName } from "../ui/PictureSymbol";
@@ -86,9 +86,53 @@ export function CartSheet({ visible, onClose, defaultPhone = "", onViewOrders }:
     }
   };
 
+  const cartFooter =
+    lines.length && !placedId ? (
+      <View style={{ gap: 10 }}>
+        {message ? (
+          <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{message}</Text>
+        ) : null}
+
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Pressable
+            onPress={() => void clearCart()}
+            style={{
+              minHeight: 48,
+              flex: 1,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 12,
+              borderWidth: 1,
+              borderColor: colors.line,
+            }}
+          >
+            <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{t("Clear")}</Text>
+          </Pressable>
+          <Pressable
+            disabled={busy}
+            onPress={() => void startCheckout()}
+            style={{
+              minHeight: 48,
+              flex: 2,
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: 12,
+              backgroundColor: colors.accent,
+              opacity: busy ? 0.7 : 1,
+            }}
+          >
+            <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>
+              {MARKETPLACE_COD_ONLY ? t("Continue to place order") : t("Proceed to pay")}
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    ) : undefined;
+
   return (
     <>
       <FormModal
+        footer={cartFooter}
         onClose={() => {
           setPlacedId(null);
           setMessage("");
@@ -213,221 +257,182 @@ export function CartSheet({ visible, onClose, defaultPhone = "", onViewOrders }:
             ) : null}
           </View>
         ) : (
-          <ScrollView style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false}>
-            <View style={{ gap: 10 }}>
-              {lines.map((line) => (
-                <View
-                  key={line.productId}
-                  style={{
-                    flexDirection: "row",
-                    gap: 10,
-                    borderWidth: 1,
-                    borderColor: colors.line,
-                    borderRadius: 14,
-                    backgroundColor: colors.cardSoft,
-                    padding: 10,
-                  }}
-                >
-                  <View
-                    style={{
-                      width: 56,
-                      height: 56,
-                      borderRadius: 12,
-                      backgroundColor: colors.card,
-                      alignItems: "center",
-                      justifyContent: "center",
-                    }}
-                  >
-                    <PictureSymbol name={line.picture as PictureName} size={40} />
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 13 }}>
-                      {t(line.name)}
-                    </Text>
-                    <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                      {line.dealerName} · ₹{n(line.price)} {t(line.unit)}
-                    </Text>
-                    <View
-                      style={{
-                        marginTop: 8,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                      }}
-                    >
-                      <View
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          borderRadius: 10,
-                          backgroundColor: colors.accent,
-                        }}
-                      >
-                        <Pressable
-                          onPress={() => void setQuantity(line.productId, line.quantity - 1)}
-                          style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
-                        >
-                          <Ionicons color="#FFFFFF" name="remove" size={16} />
-                        </Pressable>
-                        <Text
-                          style={{
-                            minWidth: 20,
-                            textAlign: "center",
-                            color: "#FFFFFF",
-                            fontFamily: "Poppins_700Bold",
-                            fontSize: 12,
-                          }}
-                        >
-                          {n(line.quantity)}
-                        </Text>
-                        <Pressable
-                          onPress={() => void setQuantity(line.productId, line.quantity + 1)}
-                          style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
-                        >
-                          <Ionicons color="#FFFFFF" name="add" size={16} />
-                        </Pressable>
-                      </View>
-                      <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                        ₹{n(line.price * line.quantity)}
-                      </Text>
-                    </View>
-                  </View>
-                  <Pressable onPress={() => void removeItem(line.productId)} hitSlop={8} style={{ paddingTop: 2 }}>
-                    <Ionicons color="#B91C1C" name="trash-outline" size={18} />
-                  </Pressable>
-                </View>
-              ))}
-
+          <View style={{ gap: 10 }}>
+            {lines.map((line) => (
               <View
+                key={line.productId}
                 style={{
-                  borderWidth: 1,
-                  borderColor: colors.line,
-                  borderRadius: 14,
-                  backgroundColor: colors.card,
-                  padding: 12,
-                  gap: 8,
-                }}
-              >
-                <Text
-                  style={{
-                    color: colors.primary,
-                    fontFamily: "Poppins_700Bold",
-                    fontSize: 13,
-                    textTransform: "uppercase",
-                  }}
-                >
-                  {t("Delivery details")}
-                </Text>
-                <TextInput
-                  keyboardType="phone-pad"
-                  onChangeText={setPhone}
-                  placeholder={t("Phone number")}
-                  placeholderTextColor={colors.muted}
-                  style={{
-                    minHeight: 44,
-                    borderWidth: 1,
-                    borderColor: colors.line,
-                    borderRadius: 10,
-                    paddingHorizontal: 12,
-                    color: colors.ink,
-                    fontFamily: "Poppins_500Medium",
-                    backgroundColor: colors.cardSoft,
-                  }}
-                  value={phone}
-                />
-                <TextInput
-                  onChangeText={setNote}
-                  placeholder={t("Delivery note (farm address, landmark)")}
-                  placeholderTextColor={colors.muted}
-                  style={{
-                    minHeight: 44,
-                    borderWidth: 1,
-                    borderColor: colors.line,
-                    borderRadius: 10,
-                    paddingHorizontal: 12,
-                    color: colors.ink,
-                    fontFamily: "Poppins_500Medium",
-                    backgroundColor: colors.cardSoft,
-                  }}
-                  value={note}
-                />
-              </View>
-
-              <View
-                style={{
+                  flexDirection: "row",
+                  gap: 10,
                   borderWidth: 1,
                   borderColor: colors.line,
                   borderRadius: 14,
                   backgroundColor: colors.cardSoft,
-                  padding: 12,
-                  gap: 6,
+                  padding: 10,
                 }}
               >
-                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                  <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 12 }}>
-                    {n(count)} {t("items")} · {t("Subtotal")}
-                  </Text>
-                  <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                    {formatPaiseAsInr(pricing.subtotalPaise)}
-                  </Text>
+                <View
+                  style={{
+                    width: 56,
+                    height: 56,
+                    borderRadius: 12,
+                    backgroundColor: colors.card,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <PictureSymbol name={line.picture as PictureName} size={40} />
                 </View>
-                <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                  <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 12 }}>
-                    {t("GST")} ({pricing.gstPercent}%)
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 13 }}>
+                    {t(line.name)}
                   </Text>
-                  <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                    {formatPaiseAsInr(pricing.taxPaise)}
+                  <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                    {line.dealerName} · ₹{n(line.price)} {t(line.unit)}
                   </Text>
+                  <View
+                    style={{
+                      marginTop: 8,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        borderRadius: 10,
+                        backgroundColor: colors.accent,
+                      }}
+                    >
+                      <Pressable
+                        onPress={() => void setQuantity(line.productId, line.quantity - 1)}
+                        style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Ionicons color="#FFFFFF" name="remove" size={16} />
+                      </Pressable>
+                      <Text
+                        style={{
+                          minWidth: 20,
+                          textAlign: "center",
+                          color: "#FFFFFF",
+                          fontFamily: "Poppins_700Bold",
+                          fontSize: 12,
+                        }}
+                      >
+                        {n(line.quantity)}
+                      </Text>
+                      <Pressable
+                        onPress={() => void setQuantity(line.productId, line.quantity + 1)}
+                        style={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Ionicons color="#FFFFFF" name="add" size={16} />
+                      </Pressable>
+                    </View>
+                    <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
+                      ₹{n(line.price * line.quantity)}
+                    </Text>
+                  </View>
                 </View>
-                <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
-                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                    {t("Total payable")}
-                  </Text>
-                  <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
-                    {formatPaiseAsInr(pricing.totalPaise)}
-                  </Text>
-                </View>
+                <Pressable onPress={() => void removeItem(line.productId)} hitSlop={8} style={{ paddingTop: 2 }}>
+                  <Ionicons color="#B91C1C" name="trash-outline" size={18} />
+                </Pressable>
               </View>
+            ))}
 
-              {message ? (
-                <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{message}</Text>
-              ) : null}
+            <View
+              style={{
+                borderWidth: 1,
+                borderColor: colors.line,
+                borderRadius: 14,
+                backgroundColor: colors.card,
+                padding: 12,
+                gap: 8,
+              }}
+            >
+              <Text
+                style={{
+                  color: colors.primary,
+                  fontFamily: "Poppins_700Bold",
+                  fontSize: 13,
+                  textTransform: "uppercase",
+                }}
+              >
+                {t("Delivery details")}
+              </Text>
+              <TextInput
+                keyboardType="phone-pad"
+                onChangeText={setPhone}
+                placeholder={t("Phone number")}
+                placeholderTextColor={colors.muted}
+                style={{
+                  minHeight: 44,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  color: colors.ink,
+                  fontFamily: "Poppins_500Medium",
+                  backgroundColor: colors.cardSoft,
+                }}
+                value={phone}
+              />
+              <TextInput
+                onChangeText={setNote}
+                placeholder={t("Delivery note (farm address, landmark)")}
+                placeholderTextColor={colors.muted}
+                style={{
+                  minHeight: 44,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 10,
+                  paddingHorizontal: 12,
+                  color: colors.ink,
+                  fontFamily: "Poppins_500Medium",
+                  backgroundColor: colors.cardSoft,
+                }}
+                value={note}
+              />
+            </View>
 
-              <View style={{ flexDirection: "row", gap: 8 }}>
-                <Pressable
-                  onPress={() => void clearCart()}
-                  style={{
-                    minHeight: 48,
-                    flex: 1,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: 12,
-                    borderWidth: 1,
-                    borderColor: colors.line,
-                  }}
-                >
-                  <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>{t("Clear")}</Text>
-                </Pressable>
-                <Pressable
-                  disabled={busy}
-                  onPress={() => void startCheckout()}
-                  style={{
-                    minHeight: 48,
-                    flex: 2,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    borderRadius: 12,
-                    backgroundColor: colors.accent,
-                    opacity: busy ? 0.7 : 1,
-                  }}
-                >
-                  <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                    {MARKETPLACE_COD_ONLY ? t("Continue to place order") : t("Proceed to pay")}
-                  </Text>
-                </Pressable>
+            <View
+              style={{
+                borderWidth: 1,
+                borderColor: colors.line,
+                borderRadius: 14,
+                backgroundColor: colors.cardSoft,
+                padding: 12,
+                gap: 6,
+              }}
+            >
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+                  {n(count)} {t("items")} · {t("Subtotal")}
+                </Text>
+                <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                  {formatPaiseAsInr(pricing.subtotalPaise)}
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                <Text style={{ color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+                  {t("GST")} ({pricing.gstPercent}%)
+                </Text>
+                <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                  {formatPaiseAsInr(pricing.taxPaise)}
+                </Text>
+              </View>
+              <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
+                <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
+                  {t("Total payable")}
+                </Text>
+                <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
+                  {formatPaiseAsInr(pricing.totalPaise)}
+                </Text>
               </View>
             </View>
-          </ScrollView>
+
+          </View>
         )}
       </FormModal>
 

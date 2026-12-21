@@ -1,5 +1,6 @@
 import "../global.css";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import {
   Poppins_400Regular,
   Poppins_500Medium,
@@ -80,16 +81,20 @@ export default function RootLayout() {
   if (!isReady) return null;
 
   return (
-    <QueryClientProvider client={appQueryClient}>
-      <LanguageProvider>
-        <StatusBar style={appearance === "dark" ? "light" : "dark"} />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="index" />
-          <Stack.Screen name="(auth)" />
-          <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="company" />
-        </Stack>
-      </LanguageProvider>
-    </QueryClientProvider>
+    // Tracks the keyboard from its own animation. React Native's keyboard events report a wrong height
+    // the first time the keyboard opens on Android (the app draws edge to edge, so nothing re-lays out).
+    <KeyboardProvider navigationBarTranslucent preserveEdgeToEdge statusBarTranslucent>
+      <QueryClientProvider client={appQueryClient}>
+        <LanguageProvider>
+          <StatusBar style={appearance === "dark" ? "light" : "dark"} />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="index" />
+            <Stack.Screen name="(auth)" />
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="company" />
+          </Stack>
+        </LanguageProvider>
+      </QueryClientProvider>
+    </KeyboardProvider>
   );
 }

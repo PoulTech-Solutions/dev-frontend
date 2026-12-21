@@ -1,13 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
-import type { BottomTabBarProps } from "@react-navigation/bottom-tabs";
+import type { BottomTabBarProps } from "expo-router/js-tabs";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import { Modal, Pressable, Text, View, useWindowDimensions } from "react-native";
+import { useRouter, type Href } from "expo-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { Platform, Pressable, Text, View, useWindowDimensions, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { BottomSheet } from "../ui/BottomSheet";
+import { GLASS_HAS_OWN_SHADOW, GlassSurface } from "../ui/GlassSurface";
 import { SIDEBAR_BREAKPOINT, SIDEBAR_WIDTH, useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { isMockAuthEnabled } from "../../hooks/useAuth";
+import { FLOATING_TAB_BAR_HEIGHT, useFloatingTabBar } from "../../hooks/useFloatingTabBar";
+import { useKeyboardVisible } from "../../hooks/useKeyboardVisible";
 import { useBillingPlans, useMySubscription } from "../../hooks/usePlatformBilling";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useShellStore } from "../../store/useShellStore";
@@ -59,19 +63,164 @@ const APP_ROUTES = [
   { name: "Wallet", route: "/(tabs)/(wallet)", icon: "wallet-outline" },
 ] as const;
 
+type IoniconName = keyof typeof Ionicons.glyphMap;
+
+/**
+ * Phone bottom tab bar. `routes` are the tab routes that light up the tab; the first one is where it goes.
+ * "More" has no route: it opens the menu sheet.
+ */
+const PHONE_TABS: { label: string; icon: IoniconName; activeIcon: IoniconName; routes: string[] }[] = [
+  { label: "Home", icon: "grid-outline", activeIcon: "grid", routes: ["dashboard"] },
+  { label: "My Farm", icon: "leaf-outline", activeIcon: "leaf", routes: ["(farm)/records", "(farm)/billing", "(farm)/shed-book"] },
+  { label: "Market", icon: "storefront-outline", activeIcon: "storefront", routes: ["(marketplace)/feed"] },
+  { label: "Rates", icon: "trending-up-outline", activeIcon: "trending-up", routes: ["market-updates"] },
+  { label: "More", icon: "ellipsis-horizontal-circle-outline", activeIcon: "ellipsis-horizontal-circle", routes: [] },
+];
+/** Screens that only the "More" sheet links to; the More tab lights up on them. */
+const MORE_ROUTES = ["profile", "(services)/booking", "(wallet)/index"];
+
+const MENU_SECTIONS: { title: string; items: { label: string; icon: IoniconName; href: Href }[] }[] = [
+  {
+    title: "Go to",
+    items: [
+      { label: "Bill Book", icon: "receipt-outline", href: "/(tabs)/(farm)/billing" },
+      { label: "Services", icon: "medkit-outline", href: "/(tabs)/(services)/booking" },
+      { label: "Wallet", icon: "wallet-outline", href: "/(tabs)/(wallet)" },
+    ],
+  },
+  {
+    title: "Account & help",
+    items: [
+      { label: "Settings", icon: "settings-outline", href: "/(tabs)/profile" },
+      { label: "Contact Us", icon: "chatbubbles-outline", href: "/company/contact" },
+      { label: "Report Issue", icon: "warning-outline", href: "/company/contact" },
+    ],
+  },
+];
+
+/** Phone navigation menu as a bottom sheet (More tab and the Home ☰ button). */
+/** Pressable with a plain style object: NativeWind's JSX wrapper does not apply function styles here.
+ *  iOS has no ripple, so `pressedStyle` is laid on top while a finger is down. */
+function Touchable({
+  children,
+  pressedStyle,
+  style,
+  ...props
+}: Omit<PressableProps, "style" | "children"> & { children: ReactNode; pressedStyle?: ViewStyle; style: StyleProp<ViewStyle> }) {
+  const [pressed, setPressed] = useState(false);
+  return (
+    <Pressable
+      {...props}
+      onPressIn={(event) => {
+        setPressed(true);
+        props.onPressIn?.(event);
+      }}
+      onPressOut={(event) => {
+        setPressed(false);
+        props.onPressOut?.(event);
+      }}
+      style={[style, pressed && Platform.OS === "ios" ? pressedStyle : null]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function AppMenuSheet() {
+  const router = useRouter();
+  const menuOpen = useShellStore((state) => state.menuOpen);
+  const setMenuOpen = useShellStore((state) => state.setMenuOpen);
+  const user = useAuthStore((store) => store.user);
+  const { t } = useLanguage();
+  const { colors, isDark } = useAppTheme();
+  const plan = usePlanBadge();
+  const shownName = firstName(user?.name) || fullName(user?.name) || t("Your profile");
+
+  const go = (href: Href) => {
+    setMenuOpen(false);
+    router.push(href);
+  };
+
+  return (
+    <BottomSheet accessibilityLabel={t("Navigation menu")} onClose={() => setMenuOpen(false)} title={t("More")} visible={menuOpen}>
+      <Touchable
+        accessibilityLabel={`${t("Your profile")}: ${shownName}`}
+        accessibilityRole="button"
+        android_ripple={{ color: colors.line }}
+        onPress={() => go("/(tabs)/profile")}
+        pressedStyle={{ opacity: 0.7 }}
+        style={{
+          minHeight: 64,
+          flexDirection: "row",
+          alignItems: "center",
+          borderRadius: 16,
+          backgroundColor: colors.cardSoft,
+          paddingHorizontal: 12,
+          overflow: "hidden",
+        }}
+      >
+        <UserAvatar name={user?.name} photoUri={user?.photoUri} size={42} />
+        <View style={{ flex: 1, minWidth: 0, marginLeft: 12 }}>
+          <Text numberOfLines={1} style={{ color: isDark ? colors.ink : "#334155", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>
+            {shownName}
+          </Text>
+          <Text numberOfLines={1} style={{ marginTop: 1, color: plan.color, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+            {t(plan.name)}
+          </Text>
+        </View>
+        <Ionicons color={colors.muted} name="chevron-forward" size={20} />
+      </Touchable>
+
+      {MENU_SECTIONS.map((section) => (
+        <View key={section.title} style={{ marginTop: 18 }}>
+          <Text
+            accessibilityRole="header"
+            style={{ marginBottom: 6, marginLeft: 4, color: colors.muted, fontFamily: "Poppins_600SemiBold", fontSize: 12, textTransform: "uppercase", letterSpacing: 0.4 }}
+          >
+            {t(section.title)}
+          </Text>
+          <View style={{ borderRadius: 16, borderWidth: 1, borderColor: colors.line, overflow: "hidden" }}>
+            {section.items.map((item, index) => (
+              <Touchable
+                key={item.label}
+                accessibilityRole="button"
+                android_ripple={{ color: colors.line }}
+                onPress={() => go(item.href)}
+                pressedStyle={{ backgroundColor: colors.cardSoft }}
+                style={{
+                  minHeight: 56,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  paddingHorizontal: 14,
+                  borderTopWidth: index === 0 ? 0 : 1,
+                  borderTopColor: colors.line,
+                  backgroundColor: colors.card,
+                }}
+              >
+                <Ionicons color={colors.primary} name={item.icon} size={22} />
+                <Text style={{ flex: 1, marginLeft: 14, color: colors.ink, fontFamily: "Poppins_500Medium", fontSize: 15 }}>{t(item.label)}</Text>
+                <Ionicons color={colors.muted} name="chevron-forward" size={18} />
+              </Touchable>
+            ))}
+          </View>
+        </View>
+      ))}
+    </BottomSheet>
+  );
+}
+
 export function AppMobileHeader() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const user = useAuthStore((store) => store.user);
+  const menuOpen = useShellStore((state) => state.menuOpen);
+  const setMenuOpen = useShellStore((state) => state.setMenuOpen);
   const setSidebarOpen = useShellStore((state) => state.setSidebarOpen);
+  const user = useAuthStore((store) => store.user);
   const hydratePlan = useSubscriptionStore((state) => state.hydrate);
   const { t } = useLanguage();
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const wide = width >= SIDEBAR_BREAKPOINT;
-  const plan = usePlanBadge();
-  const shownName = firstName(user?.name) || fullName(user?.name) || t("Your profile");
 
   useEffect(() => {
     if (user?.id) void hydratePlan(user.id);
@@ -91,6 +240,18 @@ export function AppMobileHeader() {
           borderBottomColor: colors.line,
         }}
       >
+        <Pressable
+          accessibilityLabel={t(wide ? "Open sidebar" : "Open navigation menu")}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: wide ? undefined : menuOpen }}
+          android_ripple={{ color: colors.line, borderless: true, radius: 22 }}
+          className="cursor-pointer hover:bg-slate-100"
+          hitSlop={4}
+          onPress={() => (wide ? setSidebarOpen(true) : setMenuOpen(true))}
+          style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 12, marginLeft: -10, marginRight: 4 }}
+        >
+          <Ionicons color={colors.primary} name="menu" size={25} />
+        </Pressable>
         <Image
           accessibilityLabel="Poultech Solutions logo"
           contentFit="cover"
@@ -123,153 +284,65 @@ export function AppMobileHeader() {
         >
           <Ionicons color={colors.primary} name="settings-outline" size={20} />
         </Pressable>
-        <Pressable
-          accessibilityLabel={t(wide ? "Open sidebar" : menuOpen ? "Close navigation menu" : "Open navigation menu")}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: menuOpen }}
-          className="cursor-pointer hover:bg-slate-100"
-          onPress={() => (wide ? setSidebarOpen(true) : setMenuOpen((open) => !open))}
-          style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 12, marginLeft: 6 }}
-        >
-          <Ionicons color={colors.primary} name={menuOpen ? "close" : "menu"} size={25} />
-        </Pressable>
       </View>
-
-      <Modal animationType="fade" onRequestClose={() => setMenuOpen(false)} transparent visible={menuOpen}>
-        <View style={{ flex: 1, flexDirection: "row", justifyContent: "flex-end", backgroundColor: "rgba(15,23,42,0.28)" }}>
-          <Pressable accessibilityLabel="Close navigation menu" accessibilityRole="button" onPress={() => setMenuOpen(false)} style={{ flex: 1 }} />
-          <View
-            accessibilityLabel={t("Navigation menu")}
-            style={{
-              width: Math.min(300, Math.round(0.82 * width)),
-              height: "100%",
-              backgroundColor: colors.card,
-              paddingTop: Math.max(insets.top, 16) + 10,
-              paddingHorizontal: 16,
-              paddingBottom: Math.max(insets.bottom, 14),
-              borderLeftWidth: 1,
-              borderLeftColor: colors.line,
-            }}
-          >
-            <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 22 }}>
-              <Image
-                accessibilityLabel="Poultech Solutions logo"
-                contentFit="cover"
-                source={require("../../assets/images/logo.png")}
-                style={{ width: 40, height: 40, borderRadius: 12 }}
-              />
-              <View style={{ flex: 1, marginLeft: 10, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                  Poultech Solutions
-                </Text>
-                <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-                  Farm & marketplace
-                </Text>
-              </View>
-              <Pressable
-                accessibilityLabel="Close navigation menu"
-                accessibilityRole="button"
-                onPress={() => setMenuOpen(false)}
-                style={{ width: 36, height: 36, alignItems: "center", justifyContent: "center", borderRadius: 11, backgroundColor: colors.cardSoft }}
-              >
-                <Ionicons color={colors.ink} name="close" size={20} />
-              </Pressable>
-            </View>
-            <View style={{ gap: 6 }}>
-              {APP_ROUTES.map((item) => (
-                <Pressable
-                  key={item.name}
-                  accessibilityRole="button"
-                  className="cursor-pointer hover:bg-green-50"
-                  onPress={() => {
-                    setMenuOpen(false);
-                    router.push(item.route);
-                  }}
-                  style={{ minHeight: 48, flexDirection: "row", alignItems: "center", borderRadius: 12, paddingHorizontal: 12 }}
-                >
-                  <Ionicons color={colors.muted} name={item.icon} size={20} />
-                  <Text style={{ marginLeft: 12, color: colors.ink, fontFamily: "Poppins_500Medium", fontSize: 13 }}>
-                    {t(item.name)}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={{ flex: 1 }} />
-            <View style={{ borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 10, gap: 8 }}>
-              {(
-                [
-                  { label: "Settings", icon: "settings-outline" as const, href: "/(tabs)/profile" as const },
-                  { label: "Contact Us", icon: "chatbubbles-outline" as const, href: "/company/contact" as const },
-                  { label: "Report Issue", icon: "warning-outline" as const, href: "/company/contact" as const },
-                ] as const
-              ).map((item) => (
-                <Pressable
-                  key={item.label}
-                  accessibilityRole="button"
-                  className="cursor-pointer hover:bg-slate-50"
-                  onPress={() => {
-                    setMenuOpen(false);
-                    router.push(item.href);
-                  }}
-                  style={{
-                    minHeight: 44,
-                    flexDirection: "row",
-                    alignItems: "center",
-                    borderRadius: 12,
-                    paddingHorizontal: 12,
-                    backgroundColor: colors.cardSoft,
-                  }}
-                >
-                  <Ionicons color={colors.ink} name={item.icon} size={18} />
-                  <Text style={{ marginLeft: 10, color: colors.ink, fontFamily: "Poppins_500Medium", fontSize: 13 }}>
-                    {t(item.label)}
-                  </Text>
-                </Pressable>
-              ))}
-              <Pressable
-                accessibilityLabel={t("Your profile")}
-                accessibilityRole="button"
-                className="cursor-pointer hover:bg-slate-50"
-                onPress={() => {
-                  setMenuOpen(false);
-                  router.push("/(tabs)/profile");
-                }}
-                style={{
-                  minHeight: 54,
-                  flexDirection: "row",
-                  alignItems: "center",
-                  borderRadius: 14,
-                  backgroundColor: colors.cardSoft,
-                  paddingHorizontal: 8,
-                  marginTop: 4,
-                }}
-              >
-                <UserAvatar name={user?.name} photoUri={user?.photoUri} />
-                <View style={{ flex: 1, minWidth: 0, marginLeft: 10 }}>
-                  <Text numberOfLines={1} style={{ color: isDark ? colors.ink : "#334155", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-                    {shownName}
-                  </Text>
-                  <Text style={{ color: plan.color, fontFamily: "Poppins_600SemiBold", fontSize: 10 }}>{t(plan.name)}</Text>
-                </View>
-                <Ionicons color={colors.muted} name="chevron-forward" size={18} />
-              </Pressable>
-            </View>
-          </View>
-        </View>
-      </Modal>
     </>
   );
 }
 
-export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps) {
+/** Phone header for every screen except Home: back button and the screen's title. */
+export function AppScreenHeader({ title, backTo }: { title: string; backTo: Href }) {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { t } = useLanguage();
+  const { colors } = useAppTheme();
+
+  return (
+    <View
+      style={{
+        minHeight: 62 + insets.top,
+        flexDirection: "row",
+        alignItems: "center",
+        paddingTop: insets.top,
+        paddingHorizontal: 18,
+        backgroundColor: colors.headerBg,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.line,
+      }}
+    >
+      <Pressable
+        accessibilityLabel={t("Back")}
+        accessibilityRole="button"
+        className="cursor-pointer hover:bg-slate-100"
+        hitSlop={6}
+        onPress={() => router.navigate(backTo)}
+        style={{ width: 40, height: 40, alignItems: "center", justifyContent: "center", borderRadius: 12, marginLeft: -8, marginRight: 6 }}
+      >
+        <Ionicons color={colors.primary} name="arrow-back" size={24} />
+      </Pressable>
+      <Text
+        accessibilityRole="header"
+        numberOfLines={1}
+        style={{ flex: 1, color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 17 }}
+      >
+        {title}
+      </Text>
+    </View>
+  );
+}
+
+export function AppTabBar({ state, descriptors, emitter, navigateToTab }: BottomTabBarProps) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const user = useAuthStore((store) => store.user);
   const hydratePlan = useSubscriptionStore((state) => state.hydrate);
   const { t } = useLanguage();
   const { colors, isDark } = useAppTheme();
-  const { sidebarVisible } = useAppLayout();
+  const { sidebarVisible, bottomTabBar } = useAppLayout();
+  const keyboardVisible = useKeyboardVisible();
+  const floatingBar = useFloatingTabBar();
   const setSidebarOpen = useShellStore((state) => state.setSidebarOpen);
+  const menuOpen = useShellStore((state) => state.menuOpen);
+  const setMenuOpen = useShellStore((state) => state.setMenuOpen);
   const plan = usePlanBadge();
   const shownName = firstName(user?.name) || fullName(user?.name) || t("Your profile");
 
@@ -297,16 +370,16 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
             typeof options.tabBarLabel === "string" ? options.tabBarLabel : options.title ?? route.name;
           const color = focused ? ACTIVE : colors.muted;
           const onPress = () => {
-            const event = navigation.emit({
+            const event = emitter.emit({
               type: "tabPress",
               target: route.key,
               canPreventDefault: true,
             });
             if (!focused && !event.defaultPrevented) {
-              navigation.navigate(route.name, route.params);
+              navigateToTab(route.key);
             }
           };
-          const onLongPress = () => navigation.emit({ type: "tabLongPress", target: route.key });
+          const onLongPress = () => emitter.emit({ type: "tabLongPress", target: route.key });
           const icon = options.tabBarIcon?.({ focused, color, size: 20 });
 
           return (
@@ -457,5 +530,127 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
     );
   }
 
-  return null;
+  if (!bottomTabBar) return null;
+
+  const currentRoute = state.routes[state.index]?.name ?? "";
+  const glass = floatingBar.floating;
+  // Over glass the pill must stay see-through, and idle tabs use the ink colour (as iOS does) so
+  // they stay readable over whatever scrolls underneath.
+  const tabActiveBg = glass
+    ? isDark
+      ? "rgba(34,197,94,0.24)"
+      : "rgba(22,163,74,0.14)"
+    : isDark
+      ? "rgba(34,197,94,0.18)"
+      : "#DCFCE7";
+  const idleColor = glass ? colors.ink : colors.muted;
+
+  const tabItems = PHONE_TABS.map((tab) => {
+    const isMore = tab.routes.length === 0;
+    const active = isMore ? menuOpen || MORE_ROUTES.includes(currentRoute) : !menuOpen && tab.routes.includes(currentRoute);
+    const route = isMore ? undefined : state.routes.find((item) => item.name === tab.routes[0]);
+    const label = t(tab.label);
+    const onPress = () => {
+      if (isMore) {
+        setMenuOpen(true);
+        return;
+      }
+      if (!route) return;
+      const event = emitter.emit({ type: "tabPress", target: route.key, canPreventDefault: true });
+      if (route.name !== currentRoute && !event.defaultPrevented) navigateToTab(route.key);
+    };
+    const color = active ? colors.accent : idleColor;
+    return (
+      <Touchable
+        key={tab.label}
+        accessibilityLabel={label}
+        accessibilityRole={isMore ? "button" : "tab"}
+        accessibilityState={{ selected: active }}
+        android_ripple={{ color: colors.line, borderless: true, radius: 36 }}
+        onLongPress={route ? () => emitter.emit({ type: "tabLongPress", target: route.key }) : undefined}
+        onPress={onPress}
+        pressedStyle={{ opacity: 0.6 }}
+        style={{ flex: 1, minHeight: glass ? FLOATING_TAB_BAR_HEIGHT : 58, alignItems: "center", justifyContent: "center" }}
+      >
+        <View style={{ width: 56, height: 30, alignItems: "center", justifyContent: "center" }}>
+          {/* Mounted fresh on each switch: Android drops the radius when an existing view's fill changes. */}
+          {active ? (
+            <View
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, borderRadius: 15, backgroundColor: tabActiveBg }}
+            />
+          ) : null}
+          <Ionicons color={color} name={active ? tab.activeIcon : tab.icon} size={22} />
+        </View>
+        <Text
+          adjustsFontSizeToFit
+          minimumFontScale={0.85}
+          numberOfLines={1}
+          style={{
+            marginTop: 3,
+            color,
+            fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
+            fontSize: glass ? 11 : 12,
+          }}
+        >
+          {label}
+        </Text>
+      </Touchable>
+    );
+  });
+
+  if (glass) {
+    // iPhone: a glass capsule floating over the screen; screens pad their content with
+    // useFloatingTabBar().contentInset so it can scroll out from underneath.
+    return (
+      <>
+        <View
+          pointerEvents="box-none"
+          style={{ position: "absolute", left: 0, right: 0, bottom: floatingBar.bottom, alignItems: "center", paddingHorizontal: 16 }}
+        >
+          <View
+            accessibilityRole="tablist"
+            style={{
+              width: "100%",
+              maxWidth: 520,
+              height: FLOATING_TAB_BAR_HEIGHT,
+              flexDirection: "row",
+              alignItems: "center",
+              paddingHorizontal: 6,
+              borderRadius: FLOATING_TAB_BAR_HEIGHT / 2,
+              ...(GLASS_HAS_OWN_SHADOW
+                ? null
+                : { shadowColor: "#0F172A", shadowOpacity: isDark ? 0.4 : 0.14, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } }),
+            }}
+          >
+            <GlassSurface radius={FLOATING_TAB_BAR_HEIGHT / 2} />
+            {tabItems}
+          </View>
+        </View>
+        <AppMenuSheet />
+      </>
+    );
+  }
+
+  return (
+    <>
+      {/* Android resizes the window for the keyboard, which would lift the tab bar above it. */}
+      {Platform.OS === "android" && keyboardVisible ? null : (
+        <View
+          accessibilityRole="tablist"
+          style={{
+            flexDirection: "row",
+            backgroundColor: colors.card,
+            borderTopWidth: 1,
+            borderTopColor: colors.line,
+            paddingTop: 4,
+            paddingBottom: Math.max(insets.bottom, 6),
+            paddingHorizontal: 4,
+          }}
+        >
+          {tabItems}
+        </View>
+      )}
+      <AppMenuSheet />
+    </>
+  );
 }

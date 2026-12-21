@@ -16,6 +16,7 @@ import { DEMO_WALLET } from "../../../utils/demoData";
 import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../../hooks/useFloatingTabBar";
 import { useLanguage } from "../../../utils/i18n";
 
 function formatCurrency(value: number | null, language: string) {
@@ -29,6 +30,7 @@ function formatCurrency(value: number | null, language: string) {
 export default function WalletScreen() {
   const { width } = useAppLayout();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("amber", isDark, colors.page);
   const { language, t } = useLanguage();
   const isDemoSession = useAuthStore((state) => Boolean(state.user?.id?.startsWith("mock-")));
@@ -55,7 +57,8 @@ export default function WalletScreen() {
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 28 }}
+        scrollIndicatorInsets={{ bottom: contentInset }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 28 + contentInset }}
         showsVerticalScrollIndicator={false}
       >
         <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center" }}>

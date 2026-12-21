@@ -3,7 +3,7 @@ import { Image } from "expo-image";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Linking, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import { CartSheet } from "../../../components/marketplace/CartSheet";
 import { MarketProductCard } from "../../../components/marketplace/MarketProductCard";
 import { EmptyState } from "../../../components/ui/EmptyState";
@@ -13,6 +13,7 @@ import { PictureSymbol, type PictureName } from "../../../components/ui/PictureS
 import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../../hooks/useFloatingTabBar";
 import { isMockAuthEnabled } from "../../../hooks/useAuth";
 import { useBillingPlans, useMySubscription } from "../../../hooks/usePlatformBilling";
 import {
@@ -51,8 +52,10 @@ const RECEIVED_STATUS_FILTERS = ["All", "cod", "paid", "accepted", "shipped", "d
 
 export default function MarketplaceFeedScreen() {
   const router = useRouter();
-  const { width } = useAppLayout();
+  const { width, bottomTabBar } = useAppLayout();
+  const insets = useSafeAreaInsets();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("blue", isDark, colors.page);
   const { t, n } = useLanguage();
   const { mode: requestedMode } = useLocalSearchParams<{ mode?: string }>();
@@ -357,11 +360,12 @@ export default function MarketplaceFeedScreen() {
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
       <View style={{ flex: 1 }}>
         <ScrollView
+          scrollIndicatorInsets={{ bottom: contentInset }}
           contentContainerStyle={{
             flexGrow: 1,
             paddingHorizontal: 18,
             paddingTop: 18,
-            paddingBottom: showFloatingCart ? 96 : 28,
+            paddingBottom: (showFloatingCart ? 96 : 28) + contentInset,
           }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -1059,7 +1063,9 @@ export default function MarketplaceFeedScreen() {
             style={{
               position: "absolute",
               right: 20,
-              bottom: Platform.OS === "web" ? 24 : 20,
+              // Phones: the bottom tab bar already clears the gesture bar (on iPhone it floats, so sit above it).
+              // Tablets/web: clear the home indicator.
+              bottom: (Platform.OS === "web" ? 24 : 20) + (bottomTabBar ? contentInset : insets.bottom),
               width: 58,
               height: 58,
               borderRadius: 29,
@@ -1472,7 +1478,7 @@ export default function MarketplaceFeedScreen() {
       </FormModal>
 
       <FormModal onClose={() => setProductOpen(false)} title="Add a product" visible={productOpen}>
-        <ScrollView style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false}>
+        <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: 520 }} showsVerticalScrollIndicator={false}>
           <View style={{ gap: 10 }}>
             <Pressable
               accessibilityLabel={t("Add photo")}

@@ -9,6 +9,7 @@ import {
   TextInput,
   View,
   type LayoutRectangle,
+  type ViewInstance,
 } from "react-native";
 import { FormModal } from "../ui/FormModal";
 import { RateTicker } from "../ui/RateTicker";
@@ -22,6 +23,7 @@ import {
 import { districtHubOptionKey, type AdminDistrictHubItem } from "../../services/marketService";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
+import { BottomSheet, useSheetLayout } from "../ui/BottomSheet";
 import { StatusBanner } from "../ui/StatusBanner";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import type { MarketRateCard } from "../../services/marketService";
@@ -102,7 +104,7 @@ function DistrictHubSearchableSelect({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [menuBox, setMenuBox] = useState<LayoutRectangle | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -152,9 +154,17 @@ function DistrictHubSearchableSelect({
   }, [mergeSeed]);
 
   const selected = pinned ?? options.find((item) => item.value === value);
+  const sheet = useSheetLayout();
 
   const openMenu = () => {
     if (disabled) return;
+    if (sheet) {
+      setQuery("");
+      setOffset(0);
+      setOptions([]);
+      setOpen(true);
+      return;
+    }
     triggerRef.current?.measureInWindow((x, y, width, height) => {
       setMenuBox({ x, y, width, height });
       setQuery("");
@@ -174,6 +184,72 @@ function DistrictHubSearchableSelect({
     if (catalogQuery.data?.has_more) setOffset((prev) => prev + (catalogQuery.data?.limit ?? 50));
   };
 
+
+  const panel = (
+    <>
+    <TextInput
+      autoFocus
+      onChangeText={setQuery}
+      placeholder={t("Search district or state")}
+      placeholderTextColor={colors.muted}
+      style={{
+        borderBottomWidth: 1,
+        borderBottomColor: colors.line,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        color: colors.ink,
+        fontFamily: SEMIBOLD,
+        fontSize: 13,
+      }}
+      value={query}
+    />
+    <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: sheet ? 380 : 240, flexShrink: 1 }}>
+      {catalogQuery.isPending && !options.length ? (
+        <View style={{ padding: 16, alignItems: "center" }}>
+          <ActivityIndicator color={colors.accent} />
+        </View>
+      ) : null}
+      {options.map((item) => {
+        const active = item.value === value;
+        return (
+          <Pressable
+            key={item.value}
+            onPress={() => {
+              setPinned(item);
+              onChange(item.value, item.hub);
+              closeMenu();
+            }}
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 10,
+              backgroundColor: active ? "#ECFDF5" : "transparent",
+            }}
+          >
+            <Text style={{ color: colors.ink, fontFamily: active ? BOLD : SEMIBOLD, fontSize: 13 }}>
+              {item.label}
+            </Text>
+            <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
+              {item.subtitle}
+            </Text>
+          </Pressable>
+        );
+      })}
+      {catalogQuery.data?.has_more ? (
+        <Pressable
+          onPress={loadMore}
+          style={{ padding: 12, alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line }}
+        >
+          <Text style={{ color: colors.accent, fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Load more")}</Text>
+        </Pressable>
+      ) : null}
+      {!catalogQuery.isPending && !options.length ? (
+        <Text style={{ padding: 14, color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+          {t("No districts match. Try another search.")}
+        </Text>
+      ) : null}
+    </ScrollView>
+    </>
+  );
   return (
     <View style={{ flex: 1, minWidth: 200 }}>
       <Text style={{ color: colors.muted, fontFamily: SEMIBOLD, fontSize: 11, marginBottom: 6, textTransform: "uppercase" }}>
@@ -214,99 +290,45 @@ function DistrictHubSearchableSelect({
         </Pressable>
       </View>
 
-      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
-        <View style={{ flex: 1 }}>
-          <Pressable
-            accessibilityLabel={t("Close")}
-            accessibilityRole="button"
-            onPress={closeMenu}
-            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          />
-          {menuBox ? (
-            <View
-              style={{
-                position: "absolute",
-                top: menuBox.y + menuBox.height + 4,
-                left: menuBox.x,
-                width: Math.max(menuBox.width, 280),
-                maxHeight: 320,
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: 12,
-                backgroundColor: colors.card,
-                overflow: "hidden",
-                elevation: 12,
-                shadowColor: "#0F172A",
-                shadowOpacity: 0.2,
-                shadowRadius: 16,
-                shadowOffset: { width: 0, height: 8 },
-              }}
-            >
-              <TextInput
-                autoFocus
-                onChangeText={setQuery}
-                placeholder={t("Search district or state")}
-                placeholderTextColor={colors.muted}
+      {sheet ? (
+        <BottomSheet onClose={closeMenu} scroll={false} title={label} visible={open}>
+          {panel}
+        </BottomSheet>
+      ) : (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+          <View style={{ flex: 1 }}>
+            <Pressable
+              accessibilityLabel={t("Close")}
+              accessibilityRole="button"
+              onPress={closeMenu}
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+            />
+            {menuBox ? (
+              <View
                 style={{
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.line,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  color: colors.ink,
-                  fontFamily: SEMIBOLD,
-                  fontSize: 13,
+                  position: "absolute",
+                  top: menuBox.y + menuBox.height + 4,
+                  left: menuBox.x,
+                  width: Math.max(menuBox.width, 280),
+                  maxHeight: 320,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 12,
+                  backgroundColor: colors.card,
+                  overflow: "hidden",
+                  elevation: 12,
+                  shadowColor: "#0F172A",
+                  shadowOpacity: 0.2,
+                  shadowRadius: 16,
+                  shadowOffset: { width: 0, height: 8 },
                 }}
-                value={query}
-              />
-              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: 240 }}>
-                {catalogQuery.isPending && !options.length ? (
-                  <View style={{ padding: 16, alignItems: "center" }}>
-                    <ActivityIndicator color={colors.accent} />
-                  </View>
-                ) : null}
-                {options.map((item) => {
-                  const active = item.value === value;
-                  return (
-                    <Pressable
-                      key={item.value}
-                      onPress={() => {
-                        setPinned(item);
-                        onChange(item.value, item.hub);
-                        closeMenu();
-                      }}
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 10,
-                        backgroundColor: active ? "#ECFDF5" : "transparent",
-                      }}
-                    >
-                      <Text style={{ color: colors.ink, fontFamily: active ? BOLD : SEMIBOLD, fontSize: 13 }}>
-                        {item.label}
-                      </Text>
-                      <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>
-                        {item.subtitle}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-                {catalogQuery.data?.has_more ? (
-                  <Pressable
-                    onPress={loadMore}
-                    style={{ padding: 12, alignItems: "center", borderTopWidth: 1, borderTopColor: colors.line }}
-                  >
-                    <Text style={{ color: colors.accent, fontFamily: SEMIBOLD, fontSize: 12 }}>{t("Load more")}</Text>
-                  </Pressable>
-                ) : null}
-                {!catalogQuery.isPending && !options.length ? (
-                  <Text style={{ padding: 14, color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
-                    {t("No districts match. Try another search.")}
-                  </Text>
-                ) : null}
-              </ScrollView>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+              >
+                {panel}
+              </View>
+            ) : null}
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -328,11 +350,12 @@ function SearchableSelect({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [menuBox, setMenuBox] = useState<LayoutRectangle | null>(null);
   const selected = options.find((item) => item.value === value);
+  const sheet = useSheetLayout();
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -347,6 +370,11 @@ function SearchableSelect({
 
   const openMenu = () => {
     if (disabled) return;
+    if (sheet) {
+      setQuery("");
+      setOpen(true);
+      return;
+    }
     triggerRef.current?.measureInWindow((x, y, width, height) => {
       setMenuBox({ x, y, width, height });
       setQuery("");
@@ -360,6 +388,61 @@ function SearchableSelect({
     setQuery("");
   };
 
+
+  const panel = (
+    <>
+    <TextInput
+      autoFocus
+      onChangeText={setQuery}
+      placeholder={t("Type to search")}
+      placeholderTextColor={colors.muted}
+      style={{
+        borderBottomWidth: 1,
+        borderBottomColor: colors.line,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        color: colors.ink,
+        fontFamily: SEMIBOLD,
+        fontSize: 13,
+      }}
+      value={query}
+    />
+    <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: sheet ? 380 : 220, flexShrink: 1 }}>
+      {filtered.length ? (
+        filtered.map((item) => {
+          const active = item.value === value;
+          return (
+            <Pressable
+              key={item.value}
+              onPress={() => {
+                onChange(item.value);
+                closeMenu();
+              }}
+              style={{
+                paddingHorizontal: 12,
+                paddingVertical: 10,
+                backgroundColor: active ? "#F0FDF4" : "transparent",
+                borderBottomWidth: 1,
+                borderBottomColor: colors.line,
+              }}
+            >
+              <Text style={{ color: active ? "#15803D" : colors.ink, fontFamily: SEMIBOLD, fontSize: 13 }}>
+                {item.label}
+              </Text>
+              {item.subtitle ? (
+                <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{item.subtitle}</Text>
+              ) : null}
+            </Pressable>
+          );
+        })
+      ) : (
+        <Text style={{ padding: 12, color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
+          {t("No options found")}
+        </Text>
+      )}
+    </ScrollView>
+    </>
+  );
   return (
     <View style={{ flex: 1, minWidth: 160 }}>
       <Text style={{ color: colors.muted, fontFamily: SEMIBOLD, fontSize: 11, marginBottom: 6, textTransform: "uppercase" }}>
@@ -400,88 +483,45 @@ function SearchableSelect({
         </Pressable>
       </View>
 
-      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
-        <View style={{ flex: 1 }}>
-          <Pressable
-            accessibilityLabel={t("Close")}
-            accessibilityRole="button"
-            onPress={closeMenu}
-            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          />
-          {menuBox ? (
-            <View
-              style={{
-                position: "absolute",
-                top: menuBox.y + menuBox.height + 4,
-                left: menuBox.x,
-                width: Math.max(menuBox.width, 220),
-                maxHeight: 280,
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: 12,
-                backgroundColor: colors.card,
-                overflow: "hidden",
-                elevation: 12,
-                shadowColor: "#0F172A",
-                shadowOpacity: 0.2,
-                shadowRadius: 16,
-                shadowOffset: { width: 0, height: 8 },
-              }}
-            >
-              <TextInput
-                autoFocus
-                onChangeText={setQuery}
-                placeholder={t("Type to search")}
-                placeholderTextColor={colors.muted}
+      {sheet ? (
+        <BottomSheet onClose={closeMenu} scroll={false} title={label} visible={open}>
+          {panel}
+        </BottomSheet>
+      ) : (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+          <View style={{ flex: 1 }}>
+            <Pressable
+              accessibilityLabel={t("Close")}
+              accessibilityRole="button"
+              onPress={closeMenu}
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+            />
+            {menuBox ? (
+              <View
                 style={{
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.line,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  color: colors.ink,
-                  fontFamily: SEMIBOLD,
-                  fontSize: 13,
+                  position: "absolute",
+                  top: menuBox.y + menuBox.height + 4,
+                  left: menuBox.x,
+                  width: Math.max(menuBox.width, 220),
+                  maxHeight: 280,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 12,
+                  backgroundColor: colors.card,
+                  overflow: "hidden",
+                  elevation: 12,
+                  shadowColor: "#0F172A",
+                  shadowOpacity: 0.2,
+                  shadowRadius: 16,
+                  shadowOffset: { width: 0, height: 8 },
                 }}
-                value={query}
-              />
-              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: 220 }}>
-                {filtered.length ? (
-                  filtered.map((item) => {
-                    const active = item.value === value;
-                    return (
-                      <Pressable
-                        key={item.value}
-                        onPress={() => {
-                          onChange(item.value);
-                          closeMenu();
-                        }}
-                        style={{
-                          paddingHorizontal: 12,
-                          paddingVertical: 10,
-                          backgroundColor: active ? "#F0FDF4" : "transparent",
-                          borderBottomWidth: 1,
-                          borderBottomColor: colors.line,
-                        }}
-                      >
-                        <Text style={{ color: active ? "#15803D" : colors.ink, fontFamily: SEMIBOLD, fontSize: 13 }}>
-                          {item.label}
-                        </Text>
-                        {item.subtitle ? (
-                          <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 10 }}>{item.subtitle}</Text>
-                        ) : null}
-                      </Pressable>
-                    );
-                  })
-                ) : (
-                  <Text style={{ padding: 12, color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
-                    {t("No options found")}
-                  </Text>
-                )}
-              </ScrollView>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+              >
+                {panel}
+              </View>
+            ) : null}
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }

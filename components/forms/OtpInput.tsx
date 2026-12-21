@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Platform, Text, TextInput, View } from "react-native";
+import { Platform, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 
 interface OtpInputProps {
@@ -13,7 +13,7 @@ const OTP_LENGTH = 6;
 
 export function OtpInput({ value, onChange, onComplete, error }: OtpInputProps) {
   const { colors } = useAppTheme();
-  const inputRefs = useRef<Array<TextInput | null>>([]);
+  const inputRefs = useRef<Array<TextInputInstance | null>>([]);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
   const updateDigit = (index: number, input: string) => {

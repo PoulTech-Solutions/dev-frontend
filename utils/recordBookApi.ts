@@ -6,6 +6,7 @@ import {
 } from "../services/mitraService";
 import type { LayerPeriod, ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
 import { calcFeedPerBirdG, calcLayPercent, sortRecords } from "./farmRecordCalc";
+import { localIsoDate } from "./dateInput";
 
 export const RECORD_BOOK_CYCLE_DAYS = 714;
 export const RECORD_BOOK_CYCLE_WEEKS = 102;
@@ -75,11 +76,11 @@ export function weekNoFromAgeDay(ageDay: number): number {
 /** Calendar date for flock age day N (Day 1 = hatch date). */
 export function calendarDateForAgeDay(hatchDate: string, ageDay: number): string {
   const hatch = hatchDate?.trim();
-  if (!hatch) return new Date().toISOString().slice(0, 10);
+  if (!hatch) return localIsoDate();
   const date = new Date(`${hatch}T00:00:00`);
   if (Number.isNaN(date.getTime())) return hatch;
   date.setDate(date.getDate() + Math.max(0, ageDay - 1));
-  return date.toISOString().slice(0, 10);
+  return localIsoDate(date);
 }
 
 export function mapRecordBookDays(days: RecordBookResponse["days"]): ShedDailyRecord[] {

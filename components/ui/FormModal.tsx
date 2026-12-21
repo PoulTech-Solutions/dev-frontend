@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { Modal, Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { useLanguage } from "../../utils/i18n";
+import { BottomSheet, useSheetLayout } from "./BottomSheet";
 
+/** Form dialog: a bottom sheet on phones (keyboard-aware, footer pinned above it), a centred dialog on wider screens. */
 export function FormModal({
   visible,
   title,
@@ -18,15 +20,26 @@ export function FormModal({
   children: ReactNode;
   /** Stays below the scroll area (actions, primary CTAs). */
   footer?: ReactNode;
-  size?: "default" | "large";
+  /** default: narrow and short; tall: narrow, nearly full height (calendars); large: wide and tall. */
+  size?: "default" | "tall" | "large";
 }) {
   const { t } = useLanguage();
   const { colors } = useAppTheme();
   const { height } = useWindowDimensions();
+  const sheet = useSheetLayout();
   const large = size === "large";
+  const tall = large || size === "tall";
   const maxWidth = large ? 760 : 460;
   const footerReserve = footer ? 88 : 0;
-  const maxBodyHeight = Math.min(height * (large ? 0.85 : 0.7), large ? 720 : 420) - footerReserve;
+  const maxBodyHeight = Math.min(height * (tall ? 0.85 : 0.7), tall ? 720 : 420) - footerReserve;
+
+  if (sheet) {
+    return (
+      <BottomSheet footer={footer} onClose={onClose} title={t(title)} visible={visible}>
+        {children}
+      </BottomSheet>
+    );
+  }
 
   return (
     <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>

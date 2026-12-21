@@ -54,6 +54,7 @@ import {
   updateFarmUnit,
   upsertDailyRecord,
 } from "./mitraService";
+import { localIsoDate } from "../utils/dateInput";
 
 const OPS_PREFIX = "ops:";
 const MED_PREFIX = "med:";
@@ -183,7 +184,7 @@ export function shedDailyToMitraPayload(
 }
 
 export function unitToFlockBook(unit: FarmUnit, daily: MitraDailyRecord[]): ShedFlockBook {
-  const hatchDate = unit.hatch_date || new Date().toISOString().slice(0, 10);
+  const hatchDate = unit.hatch_date || localIsoDate();
   const chicks = unit.chicks_received ?? unit.birds_placed ?? 0;
   const transport = unit.transport_mortality ?? 0;
   const hen = unit.birds_placed ?? Math.max(0, chicks - transport);

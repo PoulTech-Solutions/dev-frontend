@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Animated, Easing, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useAppLayout } from "../../hooks/useAppLayout";
 import { useLanguage } from "../../utils/i18n";
 
 export interface TickerItem {
@@ -34,6 +36,8 @@ function TickerRow({ items }: { items: TickerItem[] }) {
 
 export function RateTicker({ items }: { items: TickerItem[] }) {
   const { t } = useLanguage();
+  const insets = useSafeAreaInsets();
+  const { bottomTabBar } = useAppLayout();
   const offset = useRef(new Animated.Value(0)).current;
   const [segmentWidth, setSegmentWidth] = useState(0);
   const running = useRef(true);
@@ -74,7 +78,9 @@ export function RateTicker({ items }: { items: TickerItem[] }) {
         borderTopWidth: 1,
         borderTopColor: "#1E3A5F",
         backgroundColor: "#0B2A5B",
-        paddingVertical: 10,
+        paddingTop: 10,
+        // Pinned to the bottom of Home: on phones the tab bar sits below it; otherwise clear the home indicator.
+        paddingBottom: 10 + (bottomTabBar ? 0 : insets.bottom),
       }}
     >
       <Animated.View style={{ flexDirection: "row", alignItems: "center", transform: [{ translateX: offset }] }}>

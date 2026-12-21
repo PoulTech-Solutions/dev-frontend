@@ -28,6 +28,7 @@ import { useAuthStore } from "../../store/useAuthStore";
 import { StatusBanner } from "../ui/StatusBanner";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
+import { BottomSheet } from "../ui/BottomSheet";
 
 type PayMethod = "upi" | "card" | "netbanking";
 
@@ -58,7 +59,15 @@ function asPricing(checkout: CheckoutResponse | null, plan: BillingPlan | null):
 }
 
 /** Full-viewport overlay so checkout never scrolls with Profile content (esp. web). */
-function CheckoutPortal({ children, visible }: { children: ReactNode; visible: boolean }) {
+function CheckoutPortal({
+  children,
+  visible,
+  onClose,
+}: {
+  children: ReactNode;
+  visible: boolean;
+  onClose: () => void;
+}) {
   if (!visible) return null;
 
   if (Platform.OS === "web" && typeof document !== "undefined") {
@@ -84,7 +93,7 @@ function CheckoutPortal({ children, visible }: { children: ReactNode; visible: b
   }
 
   return (
-    <Modal animationType="fade" transparent visible={visible}>
+    <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>
       {children}
     </Modal>
   );
@@ -636,8 +645,24 @@ export function RazorpayCheckoutModal({
     </View>
   );
 
+  if (!wide && Platform.OS !== "web") {
+    return (
+      <BottomSheet
+        accessibilityLabel={t("Checkout")}
+        backgroundColor="#FFFFFF"
+        chrome={false}
+        handleColor="rgba(255,255,255,0.35)"
+        onClose={onClose}
+        visible={visible}
+      >
+        {leftPanel}
+        {rightPanel}
+      </BottomSheet>
+    );
+  }
+
   return (
-    <CheckoutPortal visible={visible}>
+    <CheckoutPortal onClose={onClose} visible={visible}>
       <View
         style={{
           flex: 1,

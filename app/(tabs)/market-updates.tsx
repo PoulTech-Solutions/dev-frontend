@@ -11,6 +11,7 @@ import { rateDelta, useAdminDemoStore } from "../../store/useAdminDemoStore";
 import { pageContentWidth, useAppLayout } from "../../hooks/useAppLayout";
 import { pageToneColor } from "../../components/ui/SectionTitle";
 import { useAppTheme } from "../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../hooks/useFloatingTabBar";
 import { useLanguage } from "../../utils/i18n";
 import { useMarketDashboard } from "../../hooks/useMarketDashboard";
 import { useMarketDemoMode } from "../../hooks/useMarketDemoMode";
@@ -38,6 +39,7 @@ export default function MarketUpdatesScreen() {
   const router = useRouter();
   const { width } = useAppLayout();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("amber", isDark, colors.page);
   const { t } = useLanguage();
   const { category: requestedCategory } = useLocalSearchParams<{ category?: string }>();
@@ -76,7 +78,8 @@ export default function MarketUpdatesScreen() {
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 28 }}
+        scrollIndicatorInsets={{ bottom: contentInset }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 28 + contentInset }}
         refreshControl={
           <RefreshControl
             refreshing={Boolean(marketQuery.isFetching && !marketQuery.isLoading)}

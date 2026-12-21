@@ -4,6 +4,7 @@ import { DEMO_FLOCKS, DEMO_SELLER_LISTINGS } from "../utils/demoData";
 import { buildDailyRecord, latestFlockSize, recordClosing } from "../utils/farmRecordCalc";
 import pdfSeed from "../utils/farmRecordPdfSeed.json";
 import { emptyFlockBook, type ShedFlockBook } from "../utils/farmRecordTypes";
+import { localIsoDate } from "../utils/dateInput";
 
 /**
  * Farm / shed / flock-book persistence.
@@ -183,7 +184,7 @@ export function createShedRecord(input: {
     chicksReceived: chicks,
     henHoused: chicks,
     period: "growing",
-    hatchDate: new Date().toISOString().slice(0, 10),
+    hatchDate: localIsoDate(),
     proprietor: input.proprietor?.trim() || "",
     dailyRecords: [],
   });
@@ -221,7 +222,7 @@ function demoFarms(userId: string): SavedFarm[] {
           eggs: flock.eggs,
           mortality: flock.mortality,
           flockBook: emptyFlockBook({
-            hatchDate: hatch.toISOString().slice(0, 10),
+            hatchDate: localIsoDate(hatch),
             chicksReceived: chicks,
             proprietor: "Farm Owner",
             henHoused: chicks,
@@ -354,7 +355,7 @@ export function ensureShedBook(shed: SavedShed): SavedShed {
       chicksReceived: chicks,
       henHoused: chicks,
       period: "growing",
-      hatchDate: new Date().toISOString().slice(0, 10),
+      hatchDate: localIsoDate(),
       dailyRecords: [],
     }),
   };

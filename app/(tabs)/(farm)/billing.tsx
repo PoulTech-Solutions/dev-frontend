@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useFocusEffect } from "@react-navigation/native";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Alert, Modal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -12,7 +11,9 @@ import { EmptyState } from "../../../components/ui/EmptyState";
 import { ModuleHeader } from "../../../components/ui/ModuleHeader";
 import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { pageToneColor } from "../../../components/ui/SectionTitle";
+import { BottomSheet, useSheetLayout } from "../../../components/ui/BottomSheet";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../../hooks/useFloatingTabBar";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
   useBillingCustomers,
@@ -91,6 +92,68 @@ const RECENT_TRANSACTION_LIMIT = 8;
 
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
+/** "Record payment": a bottom sheet on phones, a dialog beside the bill list on wider screens. */
+function RecordPaymentSheet({
+  visible,
+  onClose,
+  alignStart,
+  children,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  alignStart: boolean;
+  children: ReactNode;
+}) {
+  const { colors } = useAppTheme();
+  const { t } = useLanguage();
+  const sheet = useSheetLayout();
+
+  if (sheet) {
+    return (
+      <BottomSheet accessibilityLabel={t("Record payment")} contentStyle={{ gap: 12 }} onClose={onClose} visible={visible}>
+        {children}
+      </BottomSheet>
+    );
+  }
+
+  return (
+    <Modal animationType="fade" onRequestClose={onClose} transparent visible={visible}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: "rgba(15, 23, 42, 0.25)",
+          justifyContent: "center",
+          alignItems: alignStart ? "flex-start" : "center",
+          padding: 18,
+          paddingLeft: alignStart ? 48 : 18,
+        }}
+      >
+        <Pressable
+          accessibilityLabel={t("Close")}
+          onPress={onClose}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+        />
+        <View
+          style={{
+            width: "100%",
+            maxWidth: 460,
+            borderRadius: 20,
+            backgroundColor: colors.card,
+            padding: 18,
+            gap: 12,
+            shadowColor: "#000",
+            shadowOpacity: 0.18,
+            shadowRadius: 24,
+            elevation: 8,
+          }}
+        >
+          {children}
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 function paise(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -167,8 +230,9 @@ function maskBillDate(raw: string) {
 export default function BillingScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ unitId?: string }>();
-  const { width } = useAppLayout();
+  const { width, sidebarVisible } = useAppLayout();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("navy", isDark, colors.page);
   const { language, t } = useLanguage();
   const user = useAuthStore((state) => state.user);
@@ -321,7 +385,8 @@ export default function BillingScreen() {
       if (!liveApi || isCustomer || !mitraRead) return;
       void refetchFarms();
       void refetchUnits();
-      void inventoryQuery.refetch();
+      // Not inventoryQuery.refetch(): that ignores `enabled` and requests /units/null/... before a shed is picked.
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory"] });
       if (accessToken) {
         void import("../../../services/authService").then(({ fetchProfile }) =>
           fetchProfile(accessToken).then((fresh) => {
@@ -336,7 +401,7 @@ export default function BillingScreen() {
           }),
         );
       }
-    }, [liveApi, isCustomer, mitraRead, refetchFarms, refetchUnits, accessToken, setUser]),
+    }, [liveApi, isCustomer, mitraRead, refetchFarms, refetchUnits, qc, accessToken, setUser]),
   );
 
   const units = unitsQuery.data?.items ?? [];
@@ -1117,38 +1182,43 @@ export default function BillingScreen() {
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 28 }}
+        scrollIndicatorInsets={{ bottom: contentInset }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 28 + contentInset }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator
       >
         <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center" }}>
-          <Pressable
-            accessibilityLabel={backLabel}
-            accessibilityRole="button"
-            className="mb-4 self-start cursor-pointer"
-            onPress={() => {
-              setMessage("");
-              if (viewMode === "invoices" && selectedTxId) {
-                setSelectedTxId(null);
-                if (detailFromCreate) {
-                  setDetailFromCreate(false);
-                  setViewMode("create");
+          {/* On phones the screen header's back button already goes to the dashboard;
+              keep this link for wide screens and for stepping back inside the bill views. */}
+          {sidebarVisible || viewMode === "invoices" ? (
+            <Pressable
+              accessibilityLabel={backLabel}
+              accessibilityRole="button"
+              className="mb-4 self-start cursor-pointer"
+              onPress={() => {
+                setMessage("");
+                if (viewMode === "invoices" && selectedTxId) {
+                  setSelectedTxId(null);
+                  if (detailFromCreate) {
+                    setDetailFromCreate(false);
+                    setViewMode("create");
+                  }
+                  return;
                 }
-                return;
-              }
-              if (viewMode === "invoices") {
-                setViewMode("create");
-                return;
-              }
-              router.replace("/(tabs)/dashboard");
-            }}
-            style={{ minHeight: 40, flexDirection: "row", alignItems: "center", paddingRight: 12 }}
-          >
-            <Ionicons color="#14532D" name="arrow-back" size={18} />
-            <Text style={{ marginLeft: 7, color: "#14532D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-              {backLabel}
-            </Text>
-          </Pressable>
+                if (viewMode === "invoices") {
+                  setViewMode("create");
+                  return;
+                }
+                router.replace("/(tabs)/dashboard");
+              }}
+              style={{ minHeight: 40, flexDirection: "row", alignItems: "center", paddingRight: 12 }}
+            >
+              <Ionicons color="#14532D" name="arrow-back" size={18} />
+              <Text style={{ marginLeft: 7, color: "#14532D", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                {backLabel}
+              </Text>
+            </Pressable>
+          ) : null}
 
           <ModuleHeader
             title="Bill Book"
@@ -1428,187 +1498,155 @@ export default function BillingScreen() {
                         </View>
 
                         {canUpdate ? (
-                          <Modal
-                            animationType="fade"
-                            onRequestClose={() => setShowPayModal(false)}
-                            transparent
+                          <RecordPaymentSheet
+                            alignStart={isWideLayout}
+                            onClose={() => setShowPayModal(false)}
                             visible={showPayModal}
                           >
-                            <View
-                              style={{
-                                flex: 1,
-                                backgroundColor: "rgba(15, 23, 42, 0.25)",
-                                justifyContent: "center",
-                                alignItems: isWideLayout ? "flex-start" : "center",
-                                padding: 18,
-                                paddingLeft: isWideLayout ? 48 : 18,
-                              }}
-                            >
+                            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
+                                  {t("Record payment")}
+                                </Text>
+                                <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                  {tx.customerName} · {tx.invoiceNumber}
+                                </Text>
+                              </View>
                               <Pressable
                                 accessibilityLabel={t("Close")}
+                                accessibilityRole="button"
+                                className="cursor-pointer"
                                 onPress={() => setShowPayModal(false)}
-                                style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-                              />
-                              <View
-                                style={{
-                                  width: "100%",
-                                  maxWidth: 460,
-                                  borderRadius: 20,
-                                  backgroundColor: colors.card,
-                                  padding: 18,
-                                  gap: 12,
-                                  shadowColor: "#000",
-                                  shadowOpacity: 0.18,
-                                  shadowRadius: 24,
-                                  elevation: 8,
-                                }}
+                                style={{ padding: 6 }}
                               >
-                                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                                  <View style={{ flex: 1, minWidth: 0 }}>
-                                    <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
-                                      {t("Record payment")}
-                                    </Text>
-                                    <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                                      {tx.customerName} · {tx.invoiceNumber}
-                                    </Text>
-                                  </View>
-                                  <Pressable
-                                    accessibilityLabel={t("Close")}
-                                    accessibilityRole="button"
-                                    className="cursor-pointer"
-                                    onPress={() => setShowPayModal(false)}
-                                    style={{ padding: 6 }}
-                                  >
-                                    <Ionicons color={colors.muted} name="close" size={20} />
-                                  </Pressable>
-                                </View>
-                                <View style={{ borderRadius: 12, backgroundColor: colors.cardSoft, padding: 12, gap: 4 }}>
-                                  {[
-                                    { label: t("Bill total"), value: tx.total, color: colors.primary },
-                                    { label: t("Received"), value: received, color: "#166534" },
-                                    { label: t("Balance due"), value: due, color: "#B91C1C" },
-                                  ].map((row) => (
-                                    <View key={row.label} style={{ flexDirection: "row", justifyContent: "space-between" }}>
-                                      <Text style={labelText}>{row.label}</Text>
-                                      <Text style={{ color: row.color, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                                        {formatCurrency(row.value, language)}
-                                      </Text>
-                                    </View>
-                                  ))}
-                                </View>
-                            {canUpdate && !updateBlocker ? (
-                              <>
-                                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                                  {(["paid", "partial"] as const).map((option) => {
-                                    const active = option === updateTo;
-                                    const tone = statusColors(option, isDark);
-                                    return (
-                                      <Pressable
-                                        key={option}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ selected: active }}
-                                        className="cursor-pointer"
-                                        onPress={() => {
-                                          setUpdateTo(option);
-                                          if (option === "paid") setPaymentInput("");
-                                        }}
-                                        style={{
-                                          minHeight: 34,
-                                          borderRadius: 999,
-                                          borderWidth: 1,
-                                          borderColor: active ? tone.border : colors.line,
-                                          backgroundColor: active ? tone.bg : colors.card,
-                                          paddingHorizontal: 14,
-                                          justifyContent: "center",
-                                        }}
-                                      >
-                                        <Text style={{ color: active ? tone.fg : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                                          {option === "paid" ? t("Paid") : t("Partially paid")}
-                                        </Text>
-                                      </Pressable>
-                                    );
-                                  })}
-                                </View>
-                                {updateTo === "partial" ? (
-                                  <TextInput
-                                    accessibilityLabel={t("Amount received now")}
-                                    keyboardType="decimal-pad"
-                                    onChangeText={(value) => setPaymentInput(value.replace(/[^\d.]/g, ""))}
-                                    placeholder={`${t("Amount received now")} (${t("less than")} ${formatCurrency(goodsDue, language)})`}
-                                    placeholderTextColor="#94A3B8"
-                                    style={fieldStyle}
-                                    value={paymentInput}
-                                  />
-                                ) : (
-                                  <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                                    {t("Records the remaining")} {formatCurrency(goodsDue, language)} {t("as received.")}
+                                <Ionicons color={colors.muted} name="close" size={20} />
+                              </Pressable>
+                            </View>
+                            <View style={{ borderRadius: 12, backgroundColor: colors.cardSoft, padding: 12, gap: 4 }}>
+                              {[
+                                { label: t("Bill total"), value: tx.total, color: colors.primary },
+                                { label: t("Received"), value: received, color: "#166534" },
+                                { label: t("Balance due"), value: due, color: "#B91C1C" },
+                              ].map((row) => (
+                                <View key={row.label} style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                                  <Text style={labelText}>{row.label}</Text>
+                                  <Text style={{ color: row.color, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                    {formatCurrency(row.value, language)}
                                   </Text>
-                                )}
-                                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-                                  {RECEIVED_PAY_MODES.map((mode) => {
-                                    const active = mode.id === paymentMode;
-                                    return (
-                                      <Pressable
-                                        key={mode.id}
-                                        accessibilityRole="button"
-                                        accessibilityState={{ selected: active }}
-                                        className="cursor-pointer"
-                                        onPress={() => setPaymentMode(mode.id)}
-                                        style={{
-                                          minHeight: 32,
-                                          borderRadius: 999,
-                                          borderWidth: 1,
-                                          borderColor: active ? "#1D4ED8" : colors.line,
-                                          backgroundColor: active ? "#EFF6FF" : colors.card,
-                                          paddingHorizontal: 12,
-                                          justifyContent: "center",
-                                        }}
-                                      >
-                                        <Text style={{ color: active ? "#1D4ED8" : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>
-                                          {t(mode.label)}
-                                        </Text>
-                                      </Pressable>
-                                    );
-                                  })}
                                 </View>
-                                {addons > 0 && !tx.addonsExcluded ? (
-                                  <View
+                              ))}
+                            </View>
+                        {canUpdate && !updateBlocker ? (
+                          <>
+                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                              {(["paid", "partial"] as const).map((option) => {
+                                const active = option === updateTo;
+                                const tone = statusColors(option, isDark);
+                                return (
+                                  <Pressable
+                                    key={option}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: active }}
+                                    className="cursor-pointer"
+                                    onPress={() => {
+                                      setUpdateTo(option);
+                                      if (option === "paid") setPaymentInput("");
+                                    }}
                                     style={{
-                                      borderRadius: 12,
+                                      minHeight: 34,
+                                      borderRadius: 999,
                                       borderWidth: 1,
-                                      borderColor: "#FDE68A",
-                                      backgroundColor: "#FFFBEB",
-                                      padding: 10,
+                                      borderColor: active ? tone.border : colors.line,
+                                      backgroundColor: active ? tone.bg : colors.card,
+                                      paddingHorizontal: 14,
+                                      justifyContent: "center",
                                     }}
                                   >
-                                    <Text style={{ color: "#92400E", fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                                      {t("Payment is taken for the goods amount")} {formatCurrency(goodsTotal, language)}{" "}
-                                      {t("only. Hamali and transport")} ({formatCurrency(addons, language)}){" "}
-                                      {t("are not collected through this bill, and the bill total becomes")}{" "}
-                                      {formatCurrency(goodsTotal, language)}.
+                                    <Text style={{ color: active ? tone.fg : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                                      {option === "paid" ? t("Paid") : t("Partially paid")}
                                     </Text>
-                                  </View>
-                                ) : null}
-                                <Button
-                                  accessibilityLabel={t("Update status")}
-                                  label={updateTo === "paid" ? t("Mark as paid") : t("Save part payment")}
-                                  loading={isRecordingPayment}
-                                  onPress={() => void handleRecordPayment(tx)}
-                                />
-                              </>
+                                  </Pressable>
+                                );
+                              })}
+                            </View>
+                            {updateTo === "partial" ? (
+                              <TextInput
+                                accessibilityLabel={t("Amount received now")}
+                                keyboardType="decimal-pad"
+                                onChangeText={(value) => setPaymentInput(value.replace(/[^\d.]/g, ""))}
+                                placeholder={`${t("Amount received now")} (${t("less than")} ${formatCurrency(goodsDue, language)})`}
+                                placeholderTextColor="#94A3B8"
+                                style={fieldStyle}
+                                value={paymentInput}
+                              />
                             ) : (
                               <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
-                                {updateBlocker
-                                  ? t(updateBlocker)
-                                  : t("You can update the payment status here once you have write access to Farm Mitra.")}
+                                {t("Records the remaining")} {formatCurrency(goodsDue, language)} {t("as received.")}
                               </Text>
                             )}
-                                {message && messageIsError ? (
-                                  <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(message)}</Text>
-                                ) : null}
-                              </View>
+                            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                              {RECEIVED_PAY_MODES.map((mode) => {
+                                const active = mode.id === paymentMode;
+                                return (
+                                  <Pressable
+                                    key={mode.id}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ selected: active }}
+                                    className="cursor-pointer"
+                                    onPress={() => setPaymentMode(mode.id)}
+                                    style={{
+                                      minHeight: 32,
+                                      borderRadius: 999,
+                                      borderWidth: 1,
+                                      borderColor: active ? "#1D4ED8" : colors.line,
+                                      backgroundColor: active ? "#EFF6FF" : colors.card,
+                                      paddingHorizontal: 12,
+                                      justifyContent: "center",
+                                    }}
+                                  >
+                                    <Text style={{ color: active ? "#1D4ED8" : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 11 }}>
+                                      {t(mode.label)}
+                                    </Text>
+                                  </Pressable>
+                                );
+                              })}
                             </View>
-                          </Modal>
+                            {addons > 0 && !tx.addonsExcluded ? (
+                              <View
+                                style={{
+                                  borderRadius: 12,
+                                  borderWidth: 1,
+                                  borderColor: "#FDE68A",
+                                  backgroundColor: "#FFFBEB",
+                                  padding: 10,
+                                }}
+                              >
+                                <Text style={{ color: "#92400E", fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                                  {t("Payment is taken for the goods amount")} {formatCurrency(goodsTotal, language)}{" "}
+                                  {t("only. Hamali and transport")} ({formatCurrency(addons, language)}){" "}
+                                  {t("are not collected through this bill, and the bill total becomes")}{" "}
+                                  {formatCurrency(goodsTotal, language)}.
+                                </Text>
+                              </View>
+                            ) : null}
+                            <Button
+                              accessibilityLabel={t("Update status")}
+                              label={updateTo === "paid" ? t("Mark as paid") : t("Save part payment")}
+                              loading={isRecordingPayment}
+                              onPress={() => void handleRecordPayment(tx)}
+                            />
+                          </>
+                        ) : (
+                          <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                            {updateBlocker
+                              ? t(updateBlocker)
+                              : t("You can update the payment status here once you have write access to Farm Mitra.")}
+                          </Text>
+                        )}
+                            {message && messageIsError ? (
+                              <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(message)}</Text>
+                            ) : null}
+                          </RecordPaymentSheet>
                         ) : null}
 
                         {message ? (

@@ -1,7 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useQueryClient } from "@tanstack/react-query";
-import { useFocusEffect } from "@react-navigation/native";
-import { useLocalSearchParams, useRouter, type Href } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, BackHandler, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -12,6 +11,7 @@ import { pageToneColor } from "../../../components/ui/SectionTitle";
 import { StatusBanner, type StatusBannerVariant } from "../../../components/ui/StatusBanner";
 import { pageContentWidth, useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../../hooks/useFloatingTabBar";
 import { loadFarmShed, updateShedInFarm, type SavedFarm, type SavedShed } from "../../../services/localRecords";
 import {
   apiHatcheryBatchToLocal,
@@ -45,7 +45,7 @@ import { useMitraBillingInventory } from "../../../hooks/useMitra";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import { useAuthStore } from "../../../store/useAuthStore";
 import { formatApiUserMessage } from "../../../utils/apiErrors";
-import { isoToSlashDate } from "../../../utils/dateInput";
+import { isoToSlashDate, localIsoDate } from "../../../utils/dateInput";
 import {
   buildDailyRecord,
   calcEggNumbers,
@@ -192,8 +192,9 @@ function GridCell({
 export default function ShedBookScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ farmId?: string; shedId?: string }>();
-  const { width } = useAppLayout();
+  const { width, sidebarVisible } = useAppLayout();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("green", isDark, colors.page);
   const { t, n } = useLanguage();
   const userId = useAuthStore((state) => state.user?.id);
@@ -217,7 +218,7 @@ export default function ShedBookScreen() {
   const [sheetOpen, setSheetOpen] = useState<Record<string, boolean>>({});
 
   const [period, setPeriod] = useState<LayerPeriod>("growing");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(localIsoDate());
   const [flockSize, setFlockSize] = useState("");
   const [mortality, setMortality] = useState("0");
   const [feedKg, setFeedKg] = useState("");
@@ -578,7 +579,7 @@ export default function ShedBookScreen() {
   };
 
   const openSetup = () => {
-    setHatchDate(book.hatchDate || new Date().toISOString().slice(0, 10));
+    setHatchDate(book.hatchDate || localIsoDate());
     setChicksReceived(String(book.chicksReceived || ""));
     setTransportMortality(String(book.transportMortality ?? 0));
     setProprietor(book.proprietor || "");
@@ -840,7 +841,7 @@ export default function ShedBookScreen() {
 
   const openAddBatch = () => {
     setEditingBatch(null);
-    setBatchForm({ batch_code: `B-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}` });
+    setBatchForm({ batch_code: `B-${localIsoDate().replace(/-/g, "")}` });
     setBatchOpen(true);
   };
 
@@ -1349,12 +1350,15 @@ export default function ShedBookScreen() {
 
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
-      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 36 }}>
+      <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 36 + contentInset }} scrollIndicatorInsets={{ bottom: contentInset }}>
         <View style={{ width: "100%", maxWidth: contentWidth, alignSelf: "center" }}>
-          <Pressable onPress={goFarmMitra} style={{ minHeight: 36, marginBottom: 8, flexDirection: "row", alignItems: "center", alignSelf: "flex-start" }}>
-            <Ionicons color={colors.accent} name="arrow-back" size={18} />
-            <Text style={{ marginLeft: 8, color: colors.accent, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{t("Farm Mitra")}</Text>
-          </Pressable>
+          {/* Phones get a back button in the screen header instead. */}
+          {sidebarVisible ? (
+            <Pressable onPress={goFarmMitra} style={{ minHeight: 36, marginBottom: 8, flexDirection: "row", alignItems: "center", alignSelf: "flex-start" }}>
+              <Ionicons color={colors.accent} name="arrow-back" size={18} />
+              <Text style={{ marginLeft: 8, color: colors.accent, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{t("Farm Mitra")}</Text>
+            </Pressable>
+          ) : null}
 
           <ModuleHeader
             title={recordBook?.farm_name ?? farm.name}
@@ -1611,7 +1615,27 @@ export default function ShedBookScreen() {
         </View>
       </ScrollView>
 
-      <FormModal onClose={() => setSetupOpen(false)} title="Flock setup" visible={setupOpen}>
+      <FormModal
+        footer={
+          <View style={{ gap: 8 }}>
+            {message ? (
+              <StatusBanner message={message} onDismiss={() => setMessage("")} variant="error" />
+            ) : null}
+            <Pressable
+              onPress={() => {
+                setMessage("");
+                void saveSetup();
+              }}
+              style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}
+            >
+              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save setup")}</Text>
+            </Pressable>
+          </View>
+        }
+        onClose={() => setSetupOpen(false)}
+        title="Flock setup"
+        visible={setupOpen}
+      >
         <DateField
           hint={t("Type day / month / year — slashes are added for you")}
           label={t("Hatch date (DD/MM/YYYY)")}
@@ -1662,21 +1686,27 @@ export default function ShedBookScreen() {
             </Pressable>
           ))}
         </View>
-        {message ? (
-          <StatusBanner message={message} onDismiss={() => setMessage("")} style={{ marginBottom: 10 }} variant="error" />
-        ) : null}
-        <Pressable
-          onPress={() => {
-            setMessage("");
-            void saveSetup();
-          }}
-          style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}
-        >
-          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save setup")}</Text>
-        </Pressable>
       </FormModal>
 
-      <FormModal onClose={() => { setEntryOpen(false); setEntryGapHint(""); }} size="large" title={editing ? "Edit daily record" : "Add daily record"} visible={entryOpen}>
+      <FormModal
+        footer={
+          <View style={{ gap: 8 }}>
+            {message ? (
+              <StatusBanner message={message} onDismiss={() => setMessage("")} variant="error" />
+            ) : null}
+            <Pressable onPress={() => void saveEntry()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}>
+              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save record")}</Text>
+            </Pressable>
+          </View>
+        }
+        onClose={() => {
+          setEntryOpen(false);
+          setEntryGapHint("");
+        }}
+        size="large"
+        title={editing ? "Edit daily record" : "Add daily record"}
+        visible={entryOpen}
+      >
         {entryGapHint ? (
           <StatusBanner message={entryGapHint} onDismiss={() => setEntryGapHint("")} style={{ marginBottom: 10 }} variant="info" />
         ) : null}
@@ -1754,16 +1784,19 @@ export default function ShedBookScreen() {
           </Text>
         </View>
 
-        {message ? (
-          <StatusBanner message={message} onDismiss={() => setMessage("")} style={{ marginBottom: 10 }} variant="error" />
-        ) : null}
-
-        <Pressable onPress={() => void saveEntry()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}>
-          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save record")}</Text>
-        </Pressable>
       </FormModal>
 
       <FormModal
+        footer={
+          <View style={{ gap: 8 }}>
+            {message ? (
+              <StatusBanner message={message} onDismiss={() => setMessage("")} variant="error" />
+            ) : null}
+            <Pressable onPress={() => void saveBatch()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}>
+              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save batch")}</Text>
+            </Pressable>
+          </View>
+        }
         onClose={() => {
           setBatchOpen(false);
           setEditingBatch(null);
@@ -1791,12 +1824,6 @@ export default function ShedBookScreen() {
             />
           ),
         )}
-        {message ? (
-          <StatusBanner message={message} onDismiss={() => setMessage("")} style={{ marginBottom: 10 }} variant="error" />
-        ) : null}
-        <Pressable onPress={() => void saveBatch()} style={{ minHeight: 48, alignItems: "center", justifyContent: "center", borderRadius: 12, backgroundColor: colors.accent }}>
-          <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 14 }}>{t("Save batch")}</Text>
-        </Pressable>
       </FormModal>
     </SafeAreaView>
   );

@@ -1,10 +1,12 @@
+import { localIsoDate } from "./dateInput";
+
 /** Align with backend `flock_stats.max_cycle_days` / record date rules. */
 
 export function lastAllowedRecordDate(hatchIso: string, maxCycleDays: number): string {
   const hatch = new Date(`${hatchIso}T00:00:00`);
   if (Number.isNaN(hatch.getTime())) return hatchIso;
   hatch.setDate(hatch.getDate() + Math.max(1, maxCycleDays) - 1);
-  return hatch.toISOString().slice(0, 10);
+  return localIsoDate(hatch);
 }
 
 export type MitraRecordDateCheck = {
@@ -30,7 +32,7 @@ export function validateMitraRecordDate(input: MitraRecordDateCheck): string | n
     return "Record date is outside the allowed cycle for this farm type.";
   }
   if (!allowFuture) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = localIsoDate();
     if (recordDate > today) {
       return "Record date cannot be in the future.";
     }

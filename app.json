@@ -10,11 +10,6 @@
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "icon": "./assets/images/icon.png",
-    "splash": {
-      "image": "./assets/images/logo.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0B2A5B"
-    },
     "plugins": [
       "expo-router",
       [
@@ -48,6 +43,7 @@
       "typedRoutes": true
     },
     "web": {
+      "output": "single",
       "bundler": "metro",
       "favicon": "./assets/images/favicon-mark.png",
       "name": "Poultech Solutions",

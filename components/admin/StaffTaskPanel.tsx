@@ -1,12 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View, type LayoutRectangle } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, Text, TextInput, View, type LayoutRectangle, type ViewInstance } from "react-native";
 import { useCreateStaffTask, useCreateStaffTaskType, useStaffTaskSummary, useStaffTaskTypes, useStaffTasks } from "../../hooks/useStaffTasks";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import type { StaffTaskKind, StaffTaskTypeItem } from "../../services/adminService";
 import { FormModal } from "../ui/FormModal";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
+import { BottomSheet, useSheetLayout } from "../ui/BottomSheet";
 
 const REGULAR = "Poppins_400Regular";
 const MEDIUM = "Poppins_500Medium";
@@ -47,13 +48,18 @@ function TaskTypeDropdown({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const [menuBox, setMenuBox] = useState<LayoutRectangle | null>(null);
   const selected = types.find((item) => item.slug === value);
+  const sheet = useSheetLayout();
   const triggerLabel = allowAll && !value ? t("All types") : selected ? typeTitle(selected, t) : t("Task");
 
   const openMenu = () => {
+    if (sheet) {
+      setOpen(true);
+      return;
+    }
     triggerRef.current?.measureInWindow((x, y, width, height) => {
       setMenuBox({ x, y, width, height });
       setOpen(true);
@@ -63,6 +69,47 @@ function TaskTypeDropdown({
     setOpen(false);
     setMenuBox(null);
   };
+
+  const optionRows = (
+    <>
+      {allowAll ? (
+        <Pressable
+          onPress={() => {
+            onChange("");
+            closeMenu();
+          }}
+          style={{ paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.line }}
+        >
+          <Text style={{ color: !value ? colors.accent : colors.ink, fontFamily: SEMIBOLD, fontSize: 13 }}>{t("All types")}</Text>
+        </Pressable>
+      ) : null}
+      {types.map((item) => (
+        <Pressable
+          key={item.slug}
+          onPress={() => {
+            onChange(item.slug);
+            closeMenu();
+          }}
+          style={{ paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.line }}
+        >
+          <Text style={{ color: item.slug === value ? colors.accent : colors.ink, fontFamily: MEDIUM, fontSize: 13 }}>
+            {typeTitle(item, t)}
+          </Text>
+        </Pressable>
+      ))}
+      {allowAdd ? (
+        <Pressable
+          onPress={() => {
+            closeMenu();
+            onAdd?.();
+          }}
+          style={{ paddingHorizontal: 12, paddingVertical: 12 }}
+        >
+          <Text style={{ color: colors.accent, fontFamily: SEMIBOLD, fontSize: 13 }}>{t("Add task type")}</Text>
+        </Pressable>
+      ) : null}
+    </>
+  );
 
   return (
     <>
@@ -88,71 +135,42 @@ function TaskTypeDropdown({
           <Ionicons color={colors.muted} name={open ? "chevron-up" : "chevron-down"} size={14} />
         </Pressable>
       </View>
-      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
-        <View style={{ flex: 1 }}>
-          <Pressable accessibilityLabel={t("Close")} onPress={closeMenu} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} />
-          {menuBox ? (
-            <View
-              style={{
-                position: "absolute",
-                top: menuBox.y + menuBox.height + 4,
-                left: menuBox.x,
-                width: Math.max(menuBox.width, 220),
-                maxHeight: 320,
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: 12,
-                backgroundColor: colors.card,
-                overflow: "hidden",
-                elevation: 8,
-                shadowColor: "#0F172A",
-                shadowOpacity: 0.16,
-                shadowRadius: 12,
-                shadowOffset: { width: 0, height: 6 },
-              }}
-            >
-              <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 320 }}>
-                {allowAll ? (
-                  <Pressable
-                    onPress={() => {
-                      onChange("");
-                      closeMenu();
-                    }}
-                    style={{ paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.line }}
-                  >
-                    <Text style={{ color: !value ? colors.accent : colors.ink, fontFamily: SEMIBOLD, fontSize: 13 }}>{t("All types")}</Text>
-                  </Pressable>
-                ) : null}
-                {types.map((item) => (
-                  <Pressable
-                    key={item.slug}
-                    onPress={() => {
-                      onChange(item.slug);
-                      closeMenu();
-                    }}
-                    style={{ paddingHorizontal: 12, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.line }}
-                  >
-                    <Text style={{ color: item.slug === value ? colors.accent : colors.ink, fontFamily: MEDIUM, fontSize: 13 }}>
-                      {typeTitle(item, t)}
-                    </Text>
-                  </Pressable>
-                ))}
-                {allowAdd ? (
-                  <Pressable
-                    onPress={() => {
-                      closeMenu();
-                      onAdd?.();
-                    }}
-                    style={{ paddingHorizontal: 12, paddingVertical: 12 }}
-                  >
-                    <Text style={{ color: colors.accent, fontFamily: SEMIBOLD, fontSize: 13 }}>{t("Add task type")}</Text>
-                  </Pressable>
-                ) : null}
+      {sheet ? (
+        <BottomSheet onClose={closeMenu} title={t("Task")} visible={open}>
+          {optionRows}
+        </BottomSheet>
+      ) : (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+          <View style={{ flex: 1 }}>
+            <Pressable accessibilityLabel={t("Close")} onPress={closeMenu} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} />
+            {menuBox ? (
+              <View
+                style={{
+                  position: "absolute",
+                  top: menuBox.y + menuBox.height + 4,
+                  left: menuBox.x,
+                  width: Math.max(menuBox.width, 220),
+                  maxHeight: 320,
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 12,
+                  backgroundColor: colors.card,
+                  overflow: "hidden",
+                  elevation: 8,
+                  shadowColor: "#0F172A",
+                  shadowOpacity: 0.16,
+                  shadowRadius: 12,
+                  shadowOffset: { width: 0, height: 6 },
+                }}
+              >
+                <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 320 }}>
+                  {optionRows}
               </ScrollView>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+              </View>
+            ) : null}
+          </View>
+        </Modal>
+      )}
     </>
   );
 }
@@ -604,7 +622,7 @@ export function StaffTaskTotalsCard() {
         </View>
       </Pressable>
       <FormModal title="Task totals" visible={open} onClose={() => setOpen(false)}>
-        <ScrollView style={{ maxHeight: 360 }}>
+        <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: 360 }}>
           {rows.map((row) => (
             <View
               key={row.slug}

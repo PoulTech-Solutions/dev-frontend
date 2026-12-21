@@ -9,7 +9,6 @@ import { Link, useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import {
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -18,7 +17,9 @@ import {
   TouchableOpacity,
   View,
   useWindowDimensions,
+  type TextInputInstance,
 } from "react-native";
+import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
 import Animated, {
@@ -61,7 +62,7 @@ import {
 import { fetchProfile } from "../../services/authService";
 import { OtpInput } from "../../components/forms/OtpInput";
 import { useOtpResendCooldown } from "../../hooks/useOtpResendCooldown";
-import { useGoogleAuth } from "../../hooks/useGoogleAuth";
+// import { useGoogleAuth } from "../../hooks/useGoogleAuth"; // Google Sign-In disabled for now so the app runs in Expo Go (it has no native Google module). Uncomment to restore.
 import { useAuthStore } from "../../store/useAuthStore";
 import type { AuthUser } from "../../store/useAuthStore";
 import { useAppTheme } from "../../hooks/useAppTheme";
@@ -412,7 +413,7 @@ function LoginForm() {
   const loginResendCooldown = useOtpResendCooldown();
   const resetResendCooldown = useOtpResendCooldown();
   const restoreResendCooldown = useOtpResendCooldown();
-  const google = useGoogleAuth();
+  // const google = useGoogleAuth();
   const [loginPhase, setLoginPhase] = useState<"password" | "otp" | "reset" | "restore">("password");
   const [otpSessionId, setOtpSessionId] = useState("");
   const [otpCode, setOtpCode] = useState("");
@@ -436,7 +437,7 @@ function LoginForm() {
   const toastOpacity = useSharedValue(0);
   const toastTranslateY = useSharedValue(-8);
   const entrance = useSharedValue(0);
-  const passwordRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
 
   const signupParams = useLocalSearchParams<{ email?: string; registered?: string }>();
   const emailForm = useForm<EmailForm>({
@@ -468,7 +469,11 @@ function LoginForm() {
       emailForm.setValue("email", prefill, { shouldValidate: true });
     }
     if (signupParams.registered === "1") {
-      setBanner("Email confirmed. Sign in with the same password, then enter the login code from your email.");
+      setBanner(
+        isOtpEnabled()
+          ? "Email confirmed. Sign in with the same password, then enter the login code from your email."
+          : "Account created. Sign in with the same password.",
+      );
       setBannerIsError(false);
       setShowRegisterHint(false);
     }
@@ -816,6 +821,7 @@ function LoginForm() {
     }
   };
 
+  /* Google Sign-In disabled for now so the app runs in Expo Go (it has no native Google module). Uncomment to restore.
   const signInWithGoogle = async () => {
     setBanner("");
     try {
@@ -825,6 +831,7 @@ function LoginForm() {
       showError(getAuthErrorMessage(error));
     }
   };
+  */
 
   const demoAccessHint = isMockAuthEnabled ? (
     <View
@@ -909,6 +916,7 @@ function LoginForm() {
     </View>
   ) : null;
 
+  /* Google Sign-In disabled for now so the app runs in Expo Go (it has no native Google module). Uncomment to restore.
   const googleReady = google.isConfigured && !google.isLoading;
   const googleUnavailable = !google.isConfigured;
   const googleAction = (
@@ -996,6 +1004,7 @@ function LoginForm() {
       </View>
     </View>
   );
+  */
 
   const brandHeader = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
@@ -1489,6 +1498,7 @@ function LoginForm() {
         </View>
       </View>
 
+      {/* Google Sign-In disabled for now so the app runs in Expo Go (it has no native Google module). Uncomment to restore.
       <View
         style={{
           marginTop: 20,
@@ -1519,6 +1529,7 @@ function LoginForm() {
       >
         {googleAction}
       </View>
+      */}
     </Animated.View>
   );
 
@@ -1538,27 +1549,11 @@ function LoginForm() {
           </Text>
         </Link>
       </View>
-      <TouchableOpacity
-        accessibilityLabel={t("Continue as Guest")}
-        accessibilityRole="button"
-        className="cursor-pointer focus-visible:ring-2 focus-visible:ring-accent"
-        onPress={() => router.push("/(tabs)/(marketplace)/feed")}
-        style={{ paddingVertical: 5 }}
-      >
-        <Text
-          style={{
-            color: COLOR_MUTED,
-            fontFamily: FONT_MEDIUM,
-            fontSize: 12,
-            textDecorationLine: "underline",
-          }}
-        >
-          {t("Continue as Guest")}
-        </Text>
-      </TouchableOpacity>
+      {/* "Continue as Guest" removed: every screen it opened needs a signed-in account (the tabs redirect
+          to login and the marketplace API requires a user), so the button only bounced back here. */}
       <Text
         style={{
-          marginTop: 2,
+          marginTop: 10,
           color: COLOR_MUTED,
           fontFamily: FONT_REGULAR,
           fontSize: 10,
@@ -1665,7 +1660,8 @@ function LoginForm() {
 
   return (
     <KeyboardAvoidingView
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      // From react-native-keyboard-controller: correct on the first keyboard open too (edge-to-edge Android).
+      behavior="padding"
       style={{ flex: 1, backgroundColor: colors.page }}
     >
       <ScrollView

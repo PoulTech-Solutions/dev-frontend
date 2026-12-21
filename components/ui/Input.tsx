@@ -1,6 +1,6 @@
 import type { Ref, ReactNode } from "react";
 import { useRef, useState } from "react";
-import { Platform, Pressable, Text, TextInput, View } from "react-native";
+import { Platform, Pressable, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useAppTheme } from "../../hooks/useAppTheme";
 
@@ -28,7 +28,7 @@ interface InputProps {
   secureTextEntry?: boolean;
   rightElement?: ReactNode;
   returnKeyType?: "next" | "done" | "go";
-  inputRef?: Ref<TextInput>;
+  inputRef?: Ref<TextInputInstance>;
 }
 
 export function Input({
@@ -53,13 +53,13 @@ export function Input({
 }: InputProps) {
   const { colors } = useAppTheme();
   const [isFocused, setIsFocused] = useState(false);
-  const localRef = useRef<TextInput | null>(null);
+  const localRef = useRef<TextInputInstance | null>(null);
 
-  const assignRef = (node: TextInput | null) => {
+  const assignRef = (node: TextInputInstance | null) => {
     localRef.current = node;
     if (typeof inputRef === "function") inputRef(node);
     else if (inputRef && "current" in inputRef) {
-      (inputRef as { current: TextInput | null }).current = node;
+      (inputRef as { current: TextInputInstance | null }).current = node;
     }
   };
 

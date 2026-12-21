@@ -26,5 +26,7 @@ export function useAppLayout() {
     width: Math.max(0, viewportWidth - sidebarWidth),
     sidebarVisible,
     sidebarWidth,
+    /** Phones get a bottom tab bar, which already sits above the home indicator / gesture bar. */
+    bottomTabBar: viewportWidth < SIDEBAR_BREAKPOINT,
   };
 }

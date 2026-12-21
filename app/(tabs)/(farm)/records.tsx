@@ -15,6 +15,7 @@ import { PictureSymbol } from "../../../components/ui/PictureSymbol";
 import { StatusBanner } from "../../../components/ui/StatusBanner";
 import { useAppLayout } from "../../../hooks/useAppLayout";
 import { useAppTheme } from "../../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../../hooks/useFloatingTabBar";
 import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
   useMitraFarmTypes,
@@ -57,6 +58,7 @@ export default function FarmRecordsScreen() {
   const params = useLocalSearchParams<{ addFarm?: string; farmId?: string }>();
   const { width, sidebarVisible } = useAppLayout();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("green", isDark, colors.page);
   const { t, n } = useLanguage();
   const user = useAuthStore((state) => state.user);
@@ -540,7 +542,7 @@ export default function FarmRecordsScreen() {
 
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
-      <ScrollView contentContainerStyle={{ padding: pagePadding, paddingBottom: 28 }}>
+      <ScrollView contentContainerStyle={{ padding: pagePadding, paddingBottom: 28 + contentInset }} scrollIndicatorInsets={{ bottom: contentInset }}>
         <View style={{ width: contentWidth || "100%", maxWidth: "100%", alignSelf: "center" }}>
           <ModuleHeader
             title={isCustomer ? "Farm" : "My Farm"}
@@ -1010,7 +1012,37 @@ export default function FarmRecordsScreen() {
         </View>
       </ScrollView>
 
-      <FormModal onClose={() => setFarmOpen(false)} size="large" title={t("Add a farm")} visible={farmOpen}>
+      <FormModal
+        footer={
+          <View style={{ gap: 8 }}>
+            {error && farmOpen ? (
+              <StatusBanner message={error} onDismiss={() => setError("")} style={{ marginBottom: 8 }} variant="error" />
+            ) : null}
+            <Pressable
+              onPress={() => void createFarm()}
+              disabled={saving}
+              style={{
+                minHeight: 48,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 12,
+                backgroundColor: "#15803D",
+                opacity: saving ? 0.7 : 1,
+              }}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save farm")}</Text>
+              )}
+            </Pressable>
+          </View>
+        }
+        onClose={() => setFarmOpen(false)}
+        size="large"
+        title={t("Add a farm")}
+        visible={farmOpen}
+      >
         <View style={{ gap: 10 }}>
           <TextInput onChangeText={setFarmName} placeholder={t("Farm name")} placeholderTextColor="#94A3B8" style={fieldStyle} value={farmName} />
           <FarmUnitTypeSelect options={addFarmTypeOptions} value={farmType} onChange={setFarmType} />
@@ -1057,31 +1089,39 @@ export default function FarmRecordsScreen() {
           ) : (
             <TextInput onChangeText={setPlace} placeholder={t("Place")} placeholderTextColor="#94A3B8" style={fieldStyle} value={place} />
           )}
-          {error && farmOpen ? (
-            <StatusBanner message={error} onDismiss={() => setError("")} style={{ marginBottom: 8 }} variant="error" />
-          ) : null}
-          <Pressable
-            onPress={() => void createFarm()}
-            disabled={saving}
-            style={{
-              minHeight: 48,
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: 12,
-              backgroundColor: "#15803D",
-              opacity: saving ? 0.7 : 1,
-            }}
-          >
-            {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save farm")}</Text>
-            )}
-          </Pressable>
         </View>
       </FormModal>
 
-      <FormModal onClose={() => setShedOpen(false)} title={t("Add shed")} visible={shedOpen}>
+      <FormModal
+        footer={
+          <View style={{ gap: 8 }}>
+            {error && shedOpen ? (
+              <StatusBanner message={error} onDismiss={() => setError("")} variant="error" />
+            ) : null}
+            <Pressable
+              onPress={() => void createShed()}
+              disabled={saving}
+              style={{
+                minHeight: 48,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 12,
+                backgroundColor: "#15803D",
+                opacity: saving ? 0.7 : 1,
+              }}
+            >
+              {saving ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save shed")}</Text>
+              )}
+            </Pressable>
+          </View>
+        }
+        onClose={() => setShedOpen(false)}
+        title={t("Add shed")}
+        visible={shedOpen}
+      >
         <View style={{ gap: 10 }}>
           {liveApi ? (
             <>
@@ -1100,27 +1140,6 @@ export default function FarmRecordsScreen() {
             </>
           )}
           {note ? <Text style={{ color: "#B91C1C", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t(note)}</Text> : null}
-          {error && shedOpen ? (
-            <StatusBanner message={error} onDismiss={() => setError("")} variant="error" />
-          ) : null}
-          <Pressable
-            onPress={() => void createShed()}
-            disabled={saving}
-            style={{
-              minHeight: 48,
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: 12,
-              backgroundColor: "#15803D",
-              opacity: saving ? 0.7 : 1,
-            }}
-          >
-            {saving ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Save shed")}</Text>
-            )}
-          </Pressable>
         </View>
       </FormModal>
     </SafeAreaView>

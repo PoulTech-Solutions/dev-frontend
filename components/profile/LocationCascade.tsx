@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
   type LayoutRectangle,
+  type ViewInstance,
 } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { isMockAuthEnabled } from "../../hooks/useAuth";
@@ -23,6 +24,7 @@ import {
   type GeoPincodeItem,
 } from "../../services/geoService";
 import { useLanguage } from "../../utils/i18n";
+import { BottomSheet, useSheetLayout } from "../ui/BottomSheet";
 
 type MenuPlacement = LayoutRectangle & {
   openAbove: boolean;
@@ -94,7 +96,7 @@ function menuPanelStyle(box: MenuPlacement, minWidth: number) {
 }
 
 function measureTrigger(
-  ref: RefObject<View | null>,
+  ref: RefObject<ViewInstance | null>,
   onMeasured: (box: LayoutRectangle) => void,
 ) {
   const node = ref.current;
@@ -148,14 +150,20 @@ function SearchSelect({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const [menuBox, setMenuBox] = useState<MenuPlacement | null>(null);
   const [query, setQuery] = useState("");
   const seenOpen = useRef(0);
+  const sheet = useSheetLayout();
 
   const openMenu = () => {
     if (disabled) return;
+    if (sheet) {
+      setQuery("");
+      setOpen(true);
+      return;
+    }
     measureTrigger(triggerRef, (box) => {
       setMenuBox(placeMenu(box));
       setQuery("");
@@ -178,7 +186,74 @@ function SearchSelect({
   }, [requestOpen, disabled, loading, options.length]);
 
   const filtered = useMemo(() => filterOptions(options, query), [options, query]);
-  const listMax = menuBox ? Math.max(80, menuBox.maxHeight - 48) : 220;
+  const listMax = sheet ? 380 : menuBox ? Math.max(80, menuBox.maxHeight - 48) : 220;
+
+  const panel = (
+    <>
+    <TextInput
+      autoFocus
+      onChangeText={setQuery}
+      placeholder={placeholder}
+      placeholderTextColor={colors.muted}
+      style={{
+        borderBottomWidth: 1,
+        borderBottomColor: colors.line,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        color: colors.ink,
+        fontFamily: "Poppins_500Medium",
+        fontSize: 13,
+      }}
+      value={query}
+    />
+    <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: listMax, flexShrink: 1 }}>
+      {loading && filtered.length === 0 ? (
+        <View style={{ padding: 14, alignItems: "center" }}>
+          <ActivityIndicator color={colors.ink} />
+          <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+            {t("Loading locations…")}
+          </Text>
+        </View>
+      ) : filtered.length > 0 ? (
+        filtered.map((name) => {
+          const active = name === value;
+          return (
+            <Pressable
+              key={name}
+              accessibilityRole="button"
+              onPress={() => {
+                onPick(name);
+                closeMenu();
+              }}
+              style={{
+                minHeight: sheet ? 52 : 42,
+                paddingHorizontal: 12,
+                justifyContent: "center",
+                backgroundColor: active ? "#EFF6FF" : colors.card,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.line,
+              }}
+            >
+              <Text
+                style={{
+                  color: active ? "#1D4ED8" : colors.ink,
+                  fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
+                  fontSize: 13,
+                }}
+              >
+                {name}
+              </Text>
+            </Pressable>
+          );
+        })
+      ) : (
+        <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+          {emptyHint || t("No options found")}
+        </Text>
+      )}
+    </ScrollView>
+    </>
+  );
 
   return (
     <View style={{ flex: 1, minWidth: "48%" }}>
@@ -227,87 +302,32 @@ function SearchSelect({
         </Pressable>
       </View>
 
-      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
-        <View style={{ flex: 1 }}>
-          <Pressable
-            accessibilityLabel={t("Close")}
-            accessibilityRole="button"
-            onPress={closeMenu}
-            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          />
-          {menuBox ? (
-            <View
-              style={[
-                menuPanelStyle(menuBox, 220),
-                { borderColor: colors.line, backgroundColor: colors.card },
-              ]}
-            >
-              <TextInput
-                autoFocus
-                onChangeText={setQuery}
-                placeholder={placeholder}
-                placeholderTextColor={colors.muted}
-                style={{
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.line,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  color: colors.ink,
-                  fontFamily: "Poppins_500Medium",
-                  fontSize: 13,
-                }}
-                value={query}
-              />
-              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: listMax }}>
-                {loading && filtered.length === 0 ? (
-                  <View style={{ padding: 14, alignItems: "center" }}>
-                    <ActivityIndicator color={colors.ink} />
-                    <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                      {t("Loading locations…")}
-                    </Text>
-                  </View>
-                ) : filtered.length > 0 ? (
-                  filtered.map((name) => {
-                    const active = name === value;
-                    return (
-                      <Pressable
-                        key={name}
-                        accessibilityRole="button"
-                        onPress={() => {
-                          onPick(name);
-                          closeMenu();
-                        }}
-                        style={{
-                          minHeight: 42,
-                          paddingHorizontal: 12,
-                          justifyContent: "center",
-                          backgroundColor: active ? "#EFF6FF" : colors.card,
-                          borderBottomWidth: 1,
-                          borderBottomColor: colors.line,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: active ? "#1D4ED8" : colors.ink,
-                            fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
-                            fontSize: 13,
-                          }}
-                        >
-                          {name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })
-                ) : (
-                  <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                    {emptyHint || t("No options found")}
-                  </Text>
-                )}
-              </ScrollView>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+      {sheet ? (
+        <BottomSheet onClose={closeMenu} scroll={false} title={label} visible={open}>
+          {panel}
+        </BottomSheet>
+      ) : (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+          <View style={{ flex: 1 }}>
+            <Pressable
+              accessibilityLabel={t("Close")}
+              accessibilityRole="button"
+              onPress={closeMenu}
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+            />
+            {menuBox ? (
+              <View
+                style={[
+                  menuPanelStyle(menuBox, 220),
+                  { borderColor: colors.line, backgroundColor: colors.card },
+                ]}
+              >
+                {panel}
+              </View>
+            ) : null}
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -330,16 +350,22 @@ function PincodeSearchSelect({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const [menuBox, setMenuBox] = useState<MenuPlacement | null>(null);
   const [query, setQuery] = useState("");
   const [remoteHits, setRemoteHits] = useState<GeoPincodeItem[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const seenOpen = useRef(0);
+  const sheet = useSheetLayout();
 
   const openMenu = (seedQuery = "") => {
     if (disabled) return;
+    if (sheet) {
+      setQuery(seedQuery);
+      setOpen(true);
+      return;
+    }
     measureTrigger(triggerRef, (box) => {
       setMenuBox(placeMenu(box, 300));
       setQuery(seedQuery);
@@ -421,7 +447,74 @@ function PincodeSearchSelect({
   }, [cascadePins, remoteHits, query]);
 
   const loading = loadingCascade || loadingRemote;
-  const listMax = menuBox ? Math.max(80, menuBox.maxHeight - 48) : 220;
+  const listMax = sheet ? 380 : menuBox ? Math.max(80, menuBox.maxHeight - 48) : 220;
+
+  const panel = (
+    <>
+    <TextInput
+      autoFocus
+      onChangeText={setQuery}
+      placeholder={t("Type pincode or city name")}
+      placeholderTextColor={colors.muted}
+      style={{
+        borderBottomWidth: 1,
+        borderBottomColor: colors.line,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        color: colors.ink,
+        fontFamily: "Poppins_500Medium",
+        fontSize: 13,
+      }}
+      value={query}
+    />
+    <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: listMax, flexShrink: 1 }}>
+      {loading && suggestions.length === 0 ? (
+        <View style={{ padding: 14, alignItems: "center" }}>
+          <ActivityIndicator color={colors.ink} />
+          <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+            {t("Loading locations…")}
+          </Text>
+        </View>
+      ) : suggestions.length > 0 ? (
+        suggestions.map((item) => {
+          const active = item.pincode === value;
+          return (
+            <Pressable
+              key={`${item.pincode}-${item.label}`}
+              accessibilityRole="button"
+              onPress={() => {
+                onPick(item);
+                closeMenu();
+              }}
+              style={{
+                minHeight: sheet ? 52 : 44,
+                paddingHorizontal: 12,
+                justifyContent: "center",
+                backgroundColor: active ? "#EFF6FF" : colors.card,
+                borderBottomWidth: 1,
+                borderBottomColor: colors.line,
+              }}
+            >
+              <Text
+                style={{
+                  color: active ? "#1D4ED8" : colors.ink,
+                  fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
+                  fontSize: 13,
+                }}
+              >
+                {item.label}
+              </Text>
+            </Pressable>
+          );
+        })
+      ) : (
+        <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+          {t("Type a pincode or city name")}
+        </Text>
+      )}
+    </ScrollView>
+    </>
+  );
 
   return (
     <View style={{ flex: 1, minWidth: "48%" }}>
@@ -470,87 +563,32 @@ function PincodeSearchSelect({
         </Pressable>
       </View>
 
-      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
-        <View style={{ flex: 1 }}>
-          <Pressable
-            accessibilityLabel={t("Close")}
-            accessibilityRole="button"
-            onPress={closeMenu}
-            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          />
-          {menuBox ? (
-            <View
-              style={[
-                menuPanelStyle(menuBox, 260),
-                { borderColor: colors.line, backgroundColor: colors.card },
-              ]}
-            >
-              <TextInput
-                autoFocus
-                onChangeText={setQuery}
-                placeholder={t("Type pincode or city name")}
-                placeholderTextColor={colors.muted}
-                style={{
-                  borderBottomWidth: 1,
-                  borderBottomColor: colors.line,
-                  paddingHorizontal: 12,
-                  paddingVertical: 10,
-                  color: colors.ink,
-                  fontFamily: "Poppins_500Medium",
-                  fontSize: 13,
-                }}
-                value={query}
-              />
-              <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ maxHeight: listMax }}>
-                {loading && suggestions.length === 0 ? (
-                  <View style={{ padding: 14, alignItems: "center" }}>
-                    <ActivityIndicator color={colors.ink} />
-                    <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                      {t("Loading locations…")}
-                    </Text>
-                  </View>
-                ) : suggestions.length > 0 ? (
-                  suggestions.map((item) => {
-                    const active = item.pincode === value;
-                    return (
-                      <Pressable
-                        key={`${item.pincode}-${item.label}`}
-                        accessibilityRole="button"
-                        onPress={() => {
-                          onPick(item);
-                          closeMenu();
-                        }}
-                        style={{
-                          minHeight: 44,
-                          paddingHorizontal: 12,
-                          justifyContent: "center",
-                          backgroundColor: active ? "#EFF6FF" : colors.card,
-                          borderBottomWidth: 1,
-                          borderBottomColor: colors.line,
-                        }}
-                      >
-                        <Text
-                          style={{
-                            color: active ? "#1D4ED8" : colors.ink,
-                            fontFamily: active ? "Poppins_600SemiBold" : "Poppins_500Medium",
-                            fontSize: 13,
-                          }}
-                        >
-                          {item.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })
-                ) : (
-                  <Text style={{ padding: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
-                    {t("Type a pincode or city name")}
-                  </Text>
-                )}
-              </ScrollView>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+      {sheet ? (
+        <BottomSheet onClose={closeMenu} scroll={false} title={t("Pincode")} visible={open}>
+          {panel}
+        </BottomSheet>
+      ) : (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+          <View style={{ flex: 1 }}>
+            <Pressable
+              accessibilityLabel={t("Close")}
+              accessibilityRole="button"
+              onPress={closeMenu}
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+            />
+            {menuBox ? (
+              <View
+                style={[
+                  menuPanelStyle(menuBox, 260),
+                  { borderColor: colors.line, backgroundColor: colors.card },
+                ]}
+              >
+                {panel}
+              </View>
+            ) : null}
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }

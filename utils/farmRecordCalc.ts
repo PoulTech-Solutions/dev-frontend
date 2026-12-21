@@ -1,5 +1,6 @@
 import { resolvePhase } from "./farmRecordPhases";
 import type { LayerPeriod, ShedDailyRecord, ShedFlockBook } from "./farmRecordTypes";
+import { localIsoDate } from "./dateInput";
 
 const EGGS_PER_TRAY = 30;
 
@@ -77,7 +78,7 @@ export function latestFlockSize(book: ShedFlockBook): number {
 }
 
 function isoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
+  return localIsoDate(date);
 }
 
 function addDaysIso(iso: string, days: number): string {

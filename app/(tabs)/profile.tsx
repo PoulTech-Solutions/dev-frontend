@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
   type LayoutRectangle,
+  type ViewInstance,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { PlanPicker } from "../../components/subscription/PlanPicker";
@@ -21,9 +22,11 @@ import { FormModal } from "../../components/ui/FormModal";
 import { MainCard } from "../../components/ui/MainCard";
 import { ModuleHeader } from "../../components/ui/ModuleHeader";
 import { pageToneColor, SectionTitle, type CardTone } from "../../components/ui/SectionTitle";
+import { BottomSheet, useSheetLayout } from "../../components/ui/BottomSheet";
 import { StatusBanner } from "../../components/ui/StatusBanner";
 import { pageContentWidth, useAppLayout } from "../../hooks/useAppLayout";
 import { useAppTheme } from "../../hooks/useAppTheme";
+import { useFloatingTabBar } from "../../hooks/useFloatingTabBar";
 import { getAuthErrorMessage, isMockAuthEnabled } from "../../hooks/useAuth";
 import {
   useBillingPlans,
@@ -145,12 +148,17 @@ function SimpleDropdown<T extends string>({
 }) {
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const triggerRef = useRef<View>(null);
+  const triggerRef = useRef<ViewInstance>(null);
   const [open, setOpen] = useState(false);
   const [menuBox, setMenuBox] = useState<LayoutRectangle | null>(null);
   const selected = options.find((item) => item.value === value);
+  const sheet = useSheetLayout();
 
   const openMenu = () => {
+    if (sheet) {
+      setOpen(true);
+      return;
+    }
     triggerRef.current?.measureInWindow((x, y, width, height) => {
       setMenuBox({ x, y, width, height });
       setOpen(true);
@@ -161,6 +169,40 @@ function SimpleDropdown<T extends string>({
     setOpen(false);
     setMenuBox(null);
   };
+
+  const optionRows = (
+    <>
+      {options.map((item, index) => {
+        const active = item.value === value;
+        return (
+          <Pressable
+            key={item.value}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            className="cursor-pointer hover:bg-green-50"
+            onPress={() => {
+              onChange(item.value);
+              closeMenu();
+            }}
+            style={{
+              minHeight: sheet ? 52 : 36,
+              flexDirection: "row",
+              alignItems: "center",
+              paddingHorizontal: 12,
+              backgroundColor: active ? colors.promoBg : "transparent",
+              borderTopWidth: index === 0 ? 0 : 1,
+              borderTopColor: colors.line,
+            }}
+          >
+            <Text style={{ flex: 1, color: active ? colors.accent : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: sheet ? 15 : 12 }}>
+              {item.label}
+            </Text>
+            {active ? <Ionicons color={colors.accent} name="checkmark" size={sheet ? 20 : 14} /> : null}
+          </Pressable>
+        );
+      })}
+    </>
+  );
 
   return (
     <View style={{ marginTop: 2, zIndex: open ? 40 : 1 }}>
@@ -210,74 +252,54 @@ function SimpleDropdown<T extends string>({
         </Text>
       ) : null}
 
-      <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
-        <View style={{ flex: 1 }}>
-          <Pressable
-            accessibilityLabel={t("Close")}
-            accessibilityRole="button"
-            onPress={closeMenu}
-            style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
-          />
-          {menuBox ? (
-            <View
-              style={{
-                position: "absolute",
-                top: menuBox.y + menuBox.height + 4,
-                left: menuBox.x,
-                width: Math.max(menuBox.width, 148),
-                borderWidth: 1,
-                borderColor: colors.line,
-                borderRadius: 8,
-                backgroundColor: colors.card,
-                overflow: "hidden",
-                elevation: 8,
-                shadowColor: "#0F172A",
-                shadowOpacity: 0.16,
-                shadowRadius: 12,
-                shadowOffset: { width: 0, height: 6 },
-              }}
-            >
-              {options.map((item, index) => {
-                const active = item.value === value;
-                return (
-                  <Pressable
-                    key={item.value}
-                    accessibilityRole="button"
-                    className="cursor-pointer hover:bg-green-50"
-                    onPress={() => {
-                      onChange(item.value);
-                      closeMenu();
-                    }}
-                    style={{
-                      minHeight: 36,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      paddingHorizontal: 12,
-                      backgroundColor: active ? colors.promoBg : "transparent",
-                      borderTopWidth: index === 0 ? 0 : 1,
-                      borderTopColor: colors.line,
-                    }}
-                  >
-                    <Text style={{ flex: 1, color: active ? colors.accent : colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
-                      {item.label}
-                    </Text>
-                    {active ? <Ionicons color={colors.accent} name="checkmark" size={14} /> : null}
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null}
-        </View>
-      </Modal>
+      {sheet ? (
+        <BottomSheet onClose={closeMenu} title={label} visible={open}>
+          {optionRows}
+        </BottomSheet>
+      ) : (
+        <Modal transparent visible={open} animationType="fade" onRequestClose={closeMenu}>
+          <View style={{ flex: 1 }}>
+            <Pressable
+              accessibilityLabel={t("Close")}
+              accessibilityRole="button"
+              onPress={closeMenu}
+              style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+            />
+            {menuBox ? (
+              <View
+                style={{
+                  position: "absolute",
+                  top: menuBox.y + menuBox.height + 4,
+                  left: menuBox.x,
+                  width: Math.max(menuBox.width, 148),
+                  borderWidth: 1,
+                  borderColor: colors.line,
+                  borderRadius: 8,
+                  backgroundColor: colors.card,
+                  overflow: "hidden",
+                  elevation: 8,
+                  shadowColor: "#0F172A",
+                  shadowOpacity: 0.16,
+                  shadowRadius: 12,
+                  shadowOffset: { width: 0, height: 6 },
+                }}
+              >
+                {optionRows}
+              </View>
+            ) : null}
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { width } = useAppLayout();
+  const { width, sidebarVisible } = useAppLayout();
   const { t, language, setLanguage, n } = useLanguage();
   const { colors, isDark } = useAppTheme();
+  const { contentInset } = useFloatingTabBar();
   const pageBg = pageToneColor("navy", isDark, colors.page);
   const user = useAuthStore((state) => state.user);
   const completeProfile = useAuthStore((state) => state.completeProfile);
@@ -599,7 +621,8 @@ export default function ProfileScreen() {
   return (
     <SafeAreaView edges={["left", "right"]} style={{ flex: 1, backgroundColor: pageBg }}>
       <ScrollView
-        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 28 }}
+        scrollIndicatorInsets={{ bottom: contentInset }}
+        contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 28 + contentInset }}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator
       >
@@ -608,7 +631,8 @@ export default function ProfileScreen() {
             title="My settings"
             subtitle="Manage your profile, appearance, language, and plan."
             tone="navy"
-            leading={
+            // Phones get a back button in the screen header instead.
+            leading={sidebarVisible ? (
               <Pressable
                 accessibilityLabel={t("Back to dashboard")}
                 accessibilityRole="button"
@@ -621,7 +645,7 @@ export default function ProfileScreen() {
                   {t("Dashboard")}
                 </Text>
               </Pressable>
-            }
+            ) : undefined}
             trailing={
               <Pressable
                 accessibilityLabel={t("Log out")}
