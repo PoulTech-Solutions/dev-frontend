@@ -48,6 +48,8 @@ export type FarmRecordShareResult = {
 export async function shareFarmRecordOnWhatsApp(
   uri: string,
   message: string,
+  // Used by the web build to name the file; the native share sheet keeps the file's own name.
+  _names?: FlockRecordPdfNames,
 ): Promise<FarmRecordShareResult> {
   const encoded = encodeURIComponent(message);
   const appUrl = `whatsapp://send?text=${encoded}`;

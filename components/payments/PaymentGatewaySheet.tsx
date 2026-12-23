@@ -32,7 +32,8 @@ function CheckoutPortal({ children, visible }: { children: ReactNode; visible: b
     return createPortal(
       <View
         style={{
-          position: "fixed",
+          // Web-only portal; React Native types do not list "fixed".
+          position: "fixed" as "absolute",
           top: 0,
           left: 0,
           right: 0,
