@@ -34,7 +34,7 @@ export function CompanyScreen({
         <View style={{ width: "100%", maxWidth: 1080, alignSelf: "center" }}>
           <ModuleHeader
             title={title}
-            subtitle="Poultech Solutions"
+            subtitle="Poultech Solution"
             tone="teal"
             leading={
               <Pressable

@@ -239,7 +239,7 @@ export function PaymentGatewaySheet({
           >
             <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
               <Text style={{ color: "#A5B4CB", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
-                {t("Poultech Solutions")}
+                {t("Poultech Solution")}
               </Text>
               {!wide ? (
                 <Pressable

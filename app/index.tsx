@@ -16,17 +16,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { useAuthStore } from "../store/useAuthStore";
 
-const TITLE_STYLE = {
-  marginTop: 24,
-  color: "#FFFFFF",
-  fontFamily: "Poppins_700Bold",
-  fontSize: 34,
-  letterSpacing: -0.5,
-  textAlign: "center" as const,
-};
-
 const TAGLINE_STYLE = {
-  marginTop: 8,
+  marginTop: 0,
   color: "rgba(255,255,255,0.8)",
   fontFamily: "Poppins_400Regular",
   fontSize: 16,
@@ -153,12 +144,12 @@ export default function SplashScreenView() {
           <Animated.View
             style={[
               {
-                width: 118,
-                height: 118,
-                borderRadius: 31,
-                borderWidth: 3,
-                borderColor: "rgba(255,255,255,0.2)",
-                overflow: "hidden",
+                // The client's logo is its own white tile with a green border; only the glow is added here.
+                width: 220,
+                height: 220,
+                borderRadius: 46,
+                alignItems: "center",
+                justifyContent: "center",
                 shadowColor: "#22C55E",
                 shadowRadius: 24,
                 shadowOpacity: 0.45,
@@ -173,27 +164,23 @@ export default function SplashScreenView() {
           >
             <Animated.View style={logoEntranceStyle}>
               <Image
-                accessibilityLabel="Poultech Solutions logo"
+                accessibilityLabel="Poultech Solution"
                 contentFit="contain"
-                source={require("../assets/images/logo-mark.png")}
-                style={{ width: 112, height: 112 }}
+                source={require("../assets/images/logo-full.png")}
+                style={{ width: 220, height: 220 }}
               />
             </Animated.View>
           </Animated.View>
 
-          <Animated.Text
-            style={[TITLE_STYLE, titleEntranceStyle]}
-          >
-            Poultech Solutions
-          </Animated.Text>
-          <Animated.Text
-            style={[TAGLINE_STYLE, taglineEntranceStyle]}
-          >
-            Smart Farming. Better Profits.
-          </Animated.Text>
         </View>
 
         <View style={{ alignItems: "center", marginBottom: 48 }}>
+          {/* The logo already carries the name, so the tagline sits with the loading bar. */}
+          <Animated.View style={[titleEntranceStyle, { marginBottom: 18 }]}>
+            <Animated.Text style={[TAGLINE_STYLE, taglineEntranceStyle]}>
+              Smart Farming. Better Profits.
+            </Animated.Text>
+          </Animated.View>
           <View
             style={{
               width: 220,

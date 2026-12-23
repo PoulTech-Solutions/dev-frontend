@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <!--
+      Web page template for single-page (SPA) web builds — `expo export --platform web`.
+      Expo uses this file instead of app/+html.tsx while app.json "web.output" is not "static".
+      Web only: Android / iOS builds never read it.
+    -->
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover" />
+    <title>Poultech Solution — Smart Farming. Better Profits.</title>
+    <meta
+      name="description"
+      content="Poultry farm management for India: live egg, culls and broiler market rates, daily farm records, GST billing and a poultry marketplace."
+    />
+    <meta name="application-name" content="Poultech" />
+
+    <!-- Installable web app (Add to Home Screen / Install app) -->
+    <link rel="manifest" href="/manifest.json" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Poultech" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/favicon.png" type="image/png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+
+    <!-- Link previews (WhatsApp, social). Add og:image with the full https URL once the production domain is final. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Poultech Solution" />
+    <meta property="og:title" content="Poultech Solution — Smart Farming. Better Profits." />
+    <meta
+      property="og:description"
+      content="Poultry farm management: live market rates, farm records, GST billing and a poultry marketplace."
+    />
+    <meta name="twitter:card" content="summary" />
+
+    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+      }
+      body {
+        overflow: hidden;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+  </head>
+
+  <body>
+    <noscript>Poultech Solution needs JavaScript enabled to run.</noscript>
+    <div id="root"></div>
+  </body>
+</html>

@@ -60,6 +60,7 @@ import {
   statusColors,
   summarizeTransactions,
   transactionStatus,
+  partyOutstanding,
   type BillLine,
   type PayMode,
   type PaymentStatus,
@@ -399,7 +400,8 @@ export default function BillingScreen() {
     queries: allShedIds.map((unitId) => ({
       queryKey: ["mitra", "billing", unitId],
       queryFn: () => listBillingSales(unitId, { limit: 200 }),
-      enabled: liveApi && !isCustomer && mitraRead && viewMode === "invoices" && Boolean(unitId),
+      // Also loaded on the create form: the customer's previous balance comes from every shed's bills.
+      enabled: liveApi && !isCustomer && mitraRead && Boolean(unitId),
       staleTime: 20_000,
     })),
   });
@@ -488,6 +490,8 @@ export default function BillingScreen() {
           sellerAddress: meta?.address || accountAddress,
           partyAddress: parsedRemarks.partyAddress,
           replacesInvoiceNo: parsedRemarks.replacesInvoiceNo,
+          previousBalanceInr: parsedRemarks.previousBalance?.amountInr,
+          previousBillNos: parsedRemarks.previousBalance?.invoiceNos,
           partyContact: parsedRemarks.partyContact,
           accountHolder: parsedRemarks.bank.accountHolder,
           bankName: parsedRemarks.bank.bankName,
@@ -530,9 +534,9 @@ export default function BillingScreen() {
     return mapSalesToInvoices(billingQuery.data.items).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [liveApi, billingQuery.data, mapSalesToInvoices]);
 
-  const bookInvoices = useMemo((): InvoiceRecord[] => {
+  /** Bills from every shed of every farm (live API), newest first. */
+  const allShedInvoices = useMemo((): InvoiceRecord[] => {
     if (!liveApi) return invoices;
-    if (viewMode !== "invoices") return liveInvoices;
     const shedMeta = new Map(
       farms.flatMap((farm) =>
         farm.sheds.map((shed) => [
@@ -565,7 +569,18 @@ export default function BillingScreen() {
       }
     });
     return [...merged.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [liveApi, invoices, viewMode, liveInvoices, farms, allBillingQueries, allShedIds, mapSalesToInvoices]);
+  }, [liveApi, invoices, farms, allBillingQueries, allShedIds, mapSalesToInvoices]);
+
+  const bookInvoices = useMemo((): InvoiceRecord[] => {
+    if (!liveApi) return invoices;
+    return viewMode === "invoices" ? allShedInvoices : liveInvoices;
+  }, [liveApi, invoices, viewMode, allShedInvoices, liveInvoices]);
+
+  /** What this customer still owes on earlier bills (any farm / shed). Shown on the form and printed on the new bill. */
+  const previousDue = useMemo(
+    () => partyOutstanding(allShedInvoices, customerName, { excludeInvoiceNo: editing?.invoiceNumber }),
+    [allShedInvoices, customerName, editing?.invoiceNumber],
+  );
 
   const displayedInvoices = useMemo(() => {
     const source = viewMode === "invoices" ? bookInvoices : liveApi ? liveInvoices : invoices;
@@ -816,6 +831,8 @@ export default function BillingScreen() {
         customerName: customerName.trim(),
         items,
         gst: gstQuote ?? undefined,
+        previousBalanceInr: previousDue?.totalInr,
+        previousBillNos: previousDue?.bills.map((bill) => bill.invoiceNumber),
       };
 
       if (liveApi) {
@@ -853,6 +870,9 @@ export default function BillingScreen() {
               upi: ownerPayment.upi || undefined,
             },
             replacesInvoiceNo: editing?.invoiceNumber,
+            previousBalance: previousDue
+              ? { amountInr: previousDue.totalInr, invoiceNos: previousDue.bills.map((bill) => bill.invoiceNumber) }
+              : undefined,
           }),
           pay_mode: savedPayMode,
           invoice_kind: gstQuote ? "tax_invoice" : "receipt",
@@ -967,6 +987,10 @@ export default function BillingScreen() {
     transportInr: invoice.addonsExcluded ? undefined : invoice.transportInr,
     receivedInr: invoice.receivedInr,
     balanceDueInr: invoice.balanceDueInr,
+    payMode: invoice.payMode,
+    voided: invoice.voided,
+    previousBalanceInr: invoice.previousBalanceInr,
+    previousBillNos: invoice.previousBillNos,
   });
 
   const selectFarm = (farmId: string) => {
@@ -2733,6 +2757,45 @@ export default function BillingScreen() {
                         {t("GST")} {gstQuote.ratePct}% · {formatCurrency(gstQuote.totalTax, language)} · {t("Total")}{" "}
                         {formatCurrency(gstQuote.grand, language)}
                       </Text>
+                    ) : null}
+                    {previousDue ? (
+                      <View
+                        style={{
+                          marginTop: 12,
+                          paddingTop: 10,
+                          borderTopWidth: 1,
+                          borderTopColor: colors.line,
+                          gap: 4,
+                        }}
+                      >
+                        <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                          <Text style={{ color: "#B45309", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+                            {t("Previous balance")}
+                          </Text>
+                          <Text style={{ color: "#B45309", fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                            {formatCurrency(previousDue.totalInr, language)}
+                          </Text>
+                        </View>
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+                          {previousDue.bills.length === 1 ? t("1 unpaid bill") : `${previousDue.bills.length} ${t("unpaid bills")}`}:{" "}
+                          {previousDue.bills
+                            .slice(0, 4)
+                            .map((bill) => `${bill.invoiceNumber} (${formatCurrency(bill.dueInr, language)})`)
+                            .join(", ")}
+                          {previousDue.bills.length > 4 ? ` +${previousDue.bills.length - 4}` : ""}
+                        </Text>
+                        <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
+                          <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                            {t("Total outstanding after this bill")}
+                          </Text>
+                          <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
+                            {formatCurrency(paise(previousDue.totalInr + previewBalanceDue), language)}
+                          </Text>
+                        </View>
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+                          {t("Printed on the invoice. Old bills are settled with Pay on each bill.")}
+                        </Text>
+                      </View>
                     ) : null}
                   </View>
 

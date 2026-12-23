@@ -27,6 +27,13 @@ export interface InvoiceData {
   ifsc?: string;
   upi?: string;
   invoiceDate: string;
+  /** Saved payment mode key (cash, upi, bank, cheque, credit, other). */
+  payMode?: string;
+  /** Cancelled bills print a CANCELLED mark. */
+  voided?: boolean;
+  /** Customer's unpaid balance on earlier bills when this bill was made (not part of this bill's amount). */
+  previousBalanceInr?: number;
+  previousBillNos?: string[];
   items: InvoiceItem[];
   /** Non-GST charges printed as separate lines (hamali / transport). */
   hamaliInr?: number;

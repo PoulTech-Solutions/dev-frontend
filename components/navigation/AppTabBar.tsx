@@ -10,6 +10,7 @@ import { useAppTheme } from "../../hooks/useAppTheme";
 import { isMockAuthEnabled } from "../../hooks/useAuth";
 import { useBillingPlans, useMySubscription } from "../../hooks/usePlatformBilling";
 import { useAuthStore } from "../../store/useAuthStore";
+import { BrandWordmark } from "../brand/BrandWordmark";
 import { useShellStore } from "../../store/useShellStore";
 import { useSubscriptionStore } from "../../store/useSubscriptionStore";
 import { firstName, fullName } from "../../utils/displayName";
@@ -91,19 +92,8 @@ export function AppMobileHeader() {
           borderBottomColor: colors.line,
         }}
       >
-        <Image
-          accessibilityLabel="Poultech Solutions logo"
-          contentFit="cover"
-          source={require("../../assets/images/logo.png")}
-          style={{ width: 38, height: 38, borderRadius: 12 }}
-        />
-        <View style={{ flex: 1, marginLeft: 10, minWidth: 0 }}>
-          <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
-            Poultech Solutions
-          </Text>
-          <Text numberOfLines={1} style={{ marginTop: 1, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-            Farm & marketplace
-          </Text>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <BrandWordmark height={38} />
         </View>
         <Pressable
           accessibilityLabel={t("Notifications")}
@@ -152,19 +142,8 @@ export function AppMobileHeader() {
             }}
           >
             <View style={{ flexDirection: "row", alignItems: "center", marginBottom: 22 }}>
-              <Image
-                accessibilityLabel="Poultech Solutions logo"
-                contentFit="cover"
-                source={require("../../assets/images/logo.png")}
-                style={{ width: 40, height: 40, borderRadius: 12 }}
-              />
-              <View style={{ flex: 1, marginLeft: 10, minWidth: 0 }}>
-                <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 14 }}>
-                  Poultech Solutions
-                </Text>
-                <Text numberOfLines={1} style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-                  Farm & marketplace
-                </Text>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <BrandWordmark height={40} />
               </View>
               <Pressable
                 accessibilityLabel="Close navigation menu"
@@ -383,19 +362,8 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
               paddingRight: 4,
             }}
           >
-            <Image
-              accessibilityLabel="Poultech Solutions logo"
-              contentFit="cover"
-              source={require("../../assets/images/logo.png")}
-              style={{ width: 44, height: 44, borderRadius: 13 }}
-            />
-            <View style={{ flex: 1, minWidth: 0, marginLeft: 11 }}>
-              <Text numberOfLines={1} style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
-                Poultech Solutions
-              </Text>
-              <Text numberOfLines={1} style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
-                {t("Click to close menu")}
-              </Text>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <BrandWordmark height={40} />
             </View>
           </Pressable>
 

@@ -279,3 +279,36 @@ export function goodsBalanceDue(lines: BillLine[] | undefined): number {
     (lines ?? []).reduce((sum, line) => sum + Math.max(0, lineGoodsAmount(line) - line.receivedInr), 0),
   );
 }
+
+/** Customer names are typed by hand: compare them ignoring case, extra spaces and dots. */
+export function normalizePartyName(name: string | null | undefined): string {
+  return (name ?? "").toLowerCase().replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export type PartyOutstanding = {
+  totalInr: number;
+  /** Unpaid or partly paid bills, oldest first. */
+  bills: { invoiceNumber: string; dueInr: number }[];
+};
+
+/**
+ * What a customer still owes on earlier bills (not cancelled, balance above zero).
+ * Matched by customer name, because bills do not carry a customer id yet.
+ */
+export function partyOutstanding(
+  records: { invoiceNumber: string; customerName: string; createdAt: string; total: number; receivedInr?: number; balanceDueInr?: number; voided?: boolean }[],
+  customerName: string,
+  options: { excludeInvoiceNo?: string } = {},
+): PartyOutstanding | null {
+  const key = normalizePartyName(customerName);
+  if (!key) return null;
+  const bills = records
+    .filter((record) => !record.voided && record.invoiceNumber !== options.excludeInvoiceNo)
+    .filter((record) => normalizePartyName(record.customerName) === key)
+    .map((record) => ({ invoiceNumber: record.invoiceNumber, createdAt: record.createdAt, dueInr: balanceDue(record) }))
+    .filter((bill) => bill.dueInr > EPSILON)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (!bills.length) return null;
+  const totalInr = roundPaise(bills.reduce((sum, bill) => sum + bill.dueInr, 0));
+  return { totalInr, bills: bills.map(({ invoiceNumber, dueInr }) => ({ invoiceNumber, dueInr })) };
+}

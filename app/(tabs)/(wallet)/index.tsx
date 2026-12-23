@@ -45,7 +45,7 @@ export default function WalletScreen() {
     if (!displayedReferralCode) return;
     setShareError("");
     try {
-      await Share.share({ message: t("Join me on Poultech Solutions with my referral code: {code}").replace("{code}", displayedReferralCode) });
+      await Share.share({ message: t("Join me on Poultech Solution with my referral code: {code}").replace("{code}", displayedReferralCode) });
     } catch (error) {
       console.error("Could not share referral code.", error);
       setShareError("Could not open sharing. Please try again.");

@@ -21,7 +21,7 @@ export function CompanyFooter({ compact = false, onNavigate }: { compact?: boole
     <View style={compact ? { gap: 6 } : { borderTopWidth: 1, borderTopColor: colors.line, paddingTop: 16, gap: 10 }}>
       {compact ? null : (
         <Text style={{ color: colors.primary, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
-          Poultech Solutions
+          Poultech Solution
         </Text>
       )}
       <View style={{ flexDirection: compact ? "column" : "row", flexWrap: "wrap", marginHorizontal: compact ? 0 : -4 }}>

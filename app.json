@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Poultech Solutions",
+    "name": "Poultech Solution",
     "slug": "poultech-solutions",
     "scheme": [
       "poultech",
@@ -41,7 +41,7 @@
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/splash-icon.png",
-        "backgroundColor": "#0B2A5B"
+        "backgroundColor": "#FFFFFF"
       }
     },
     "experiments": {
@@ -50,7 +50,7 @@
     "web": {
       "bundler": "metro",
       "favicon": "./assets/images/favicon-mark.png",
-      "name": "Poultech Solutions",
+      "name": "Poultech Solution",
       "shortName": "Poultech",
       "themeColor": "#0B2A5B",
       "backgroundColor": "#0B2A5B"

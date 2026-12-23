@@ -29,6 +29,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { z } from "zod";
+import { BrandWordmark } from "../../components/brand/BrandWordmark";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { LanguagePicker } from "../../components/ui/LanguagePicker";
@@ -303,22 +304,7 @@ function MobileHero({ height }: { height: number }) {
       />
       <View style={{ flex: 1, justifyContent: "space-between", padding: 22 }}>
         <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <Image
-            accessibilityLabel="Poultech Solutions logo"
-            contentFit="contain"
-            source={require("../../assets/images/logo-mark.png")}
-            style={{ width: 40, height: 40 }}
-          />
-          <Text
-            style={{
-              marginLeft: 10,
-              color: "#FFFFFF",
-              fontFamily: FONT_BOLD,
-              fontSize: 16,
-            }}
-          >
-            Poultech Solutions
-          </Text>
+          <BrandWordmark height={44} plate />
         </View>
         <View>
           <Text
@@ -999,24 +985,9 @@ function LoginForm() {
 
   const brandHeader = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
-      <Image
-        accessibilityLabel="Poultech Solutions logo"
-        contentFit="contain"
-        source={require("../../assets/images/logo-mark-light.png")}
-        style={{ width: 40, height: 40 }}
-      />
-      <Text
-        style={{
-          flex: 1,
-          minWidth: 0,
-          color: COLOR_PRIMARY,
-          fontFamily: FONT_BOLD,
-          fontSize: 16,
-        }}
-        numberOfLines={1}
-      >
-        Poultech Solutions
-      </Text>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <BrandWordmark height={46} />
+      </View>
       <LanguagePicker />
     </View>
   );

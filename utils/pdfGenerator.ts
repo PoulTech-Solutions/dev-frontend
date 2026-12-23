@@ -5,7 +5,7 @@ import * as Sharing from "expo-sharing";
 import type { InvoiceRecord } from "../services/invoiceStorage";
 import type { InvoiceData } from "./invoiceTypes";
 import { createInvoiceHtml } from "./invoiceHtml";
-import { loadInvoiceLogo } from "./invoiceLogo";
+import { loadInvoiceFooterImage } from "./invoiceLogo";
 
 export type { InvoiceData, InvoiceItem } from "./invoiceTypes";
 
@@ -13,9 +13,9 @@ export async function generateInvoicePdf(data: InvoiceData): Promise<string> {
   const directory = FileSystem.documentDirectory;
   if (!directory) throw new Error("Invoice storage is unavailable on this device.");
 
-  const logoDataUri = await loadInvoiceLogo();
+  const footerImageDataUri = await loadInvoiceFooterImage();
   const { uri: temporaryUri } = await Print.printToFileAsync({
-    html: createInvoiceHtml(data, logoDataUri),
+    html: createInvoiceHtml(data, footerImageDataUri),
   });
   const invoiceDirectory = `${directory}invoices/`;
   await FileSystem.makeDirectoryAsync(invoiceDirectory, { intermediates: true });

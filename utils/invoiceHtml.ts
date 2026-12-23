@@ -13,7 +13,7 @@ function escapeHtml(value: string): string {
   });
 }
 
-export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): string {
+export function createInvoiceHtml(data: InvoiceData, footerImageDataUri: string): string {
   const currency = escapeHtml(data.currency ?? "₹");
   const money = (value: number) => `${currency}${value.toFixed(2)}`;
   const rows = data.items
@@ -66,19 +66,8 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
           * { box-sizing: border-box; }
           body { margin: 0; padding: 40px; color: #172033; font: 13px Arial, Helvetica, sans-serif; position: relative; }
           .invoice { max-width: 780px; margin: 0 auto; position: relative; z-index: 1; }
-          .watermark {
-            position: fixed;
-            top: 48%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-            opacity: 0.05;
-            pointer-events: none;
-            z-index: 0;
-          }
-          .watermark img { width: 120px; height: 120px; object-fit: contain; }
           .top { display: flex; justify-content: space-between; gap: 24px; padding-bottom: 18px; border-bottom: 2px solid #14532d; }
           .brand-row { display: flex; align-items: flex-start; gap: 12px; }
-          .brand-logo { width: 52px; height: 52px; object-fit: contain; border-radius: 8px; }
           .brand { color: #0b2a5b; font-size: 20px; font-weight: 700; }
           .muted { color: #64748b; line-height: 1.45; font-size: 12px; }
           .invoice-label { color: #14532d; font-size: 26px; font-weight: 700; letter-spacing: 1px; }
@@ -106,18 +95,15 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
           .sign .role { color: #64748b; font-size: 11px; margin-top: 4px; }
           .sign .stamp { color: #94a3b8; font-size: 10px; margin-top: 18px; }
           .thanks { margin-top: 28px; padding-top: 14px; border-top: 1px solid #e2e8f0; color: #64748b; text-align: center; font-size: 12px; }
+          .footer-banner { display: block; width: 360px; max-width: 70%; height: auto; margin: 12px auto 8px; }
           @media print { body { padding: 20px; } }
         </style>
       </head>
       <body>
-        <div class="watermark" aria-hidden="true">
-          <img src="${logoDataUri}" alt="" />
-        </div>
         <main class="invoice">
           <header class="top">
             <div>
               <div class="brand-row">
-                <img class="brand-logo" src="${logoDataUri}" alt="${escapeHtml(businessName)} logo" />
                 <div>
                   <div class="brand">${escapeHtml(businessName)}</div>
                   ${data.sellerShed ? `<div class="muted">${escapeHtml(data.sellerShed)}</div>` : ""}
@@ -197,8 +183,9 @@ export function createInvoiceHtml(data: InvoiceData, logoDataUri: string): strin
             </div>
           </section>
           <footer class="thanks">
-            Thank you for your business.<br />
-            <span style="font-size:11px">Official Farm Mitra invoice · Verify with Poultech Solutions · Do not alter this PDF</span>
+            Thank you for your business.
+            <img class="footer-banner" src="${footerImageDataUri}" alt="Poultech Solution" />
+            <span style="font-size:11px">Official Farm Mitra invoice · Verify with Poultech Solution · Do not alter this PDF</span>
           </footer>
         </main>
       </body>
