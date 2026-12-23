@@ -63,7 +63,9 @@ The app's screens are populated with demo/sample data so you can preview the mai
 | Poultry owner | `owner@poultech.in` | `PoultechOwner123` | Farm dashboard, records, billing, and seller tools |
 | Admin | `admin@poultech.in` | `PoultechAdmin123` | Admin overview, sample farm reports, and demo rate controls |
 
-In development, the API defaults to `http://localhost:8000/api/v1` and mock auth stays **off** unless you set `EXPO_PUBLIC_USE_MOCK_AUTH=true`. Copy `.env.example` to `.env`, add your Google Web client ID, and set `EXPO_PUBLIC_APP_WEB_ORIGIN` to `http://localhost:8081` (dev) or `http://127.0.0.1:8088` (Docker static). For `:8088` builds see `env.production.example`.
+In development, the API defaults to `http://localhost:8000/api/v1` and mock auth stays **off** unless you set `EXPO_PUBLIC_USE_MOCK_AUTH=true`. Copy `.env.example` to `.env`, add your Google Web client ID, and set `EXPO_PUBLIC_APP_WEB_ORIGIN` to `http://localhost:8081` (Expo web) or `http://127.0.0.1:8088` (Docker dev via `deploy/docker-compose.dev.yml`).
+
+**Docker UI (recommended with backend Compose):** from `deploy/`, run `docker compose -f docker-compose.dev.yml --env-file ..\.env up -d` → http://localhost:8088. Use `EXPO_PUBLIC_API_URL=/api/v1` so nginx proxies to the API. Workspace runbook: `../docs/LOCAL_DOCKER_RUNBOOK.md`.
 
 Demo farms, flock counts, products, service bookings, wallet activity, market rates, and admin reports are sample data—not live platform information. Most demo actions are previews and do not send changes to a backend. Admin rate edits are temporary. Invoices created from Billing are an exception: their PDF and invoice record are saved locally on the current device/browser for that demo user.
 

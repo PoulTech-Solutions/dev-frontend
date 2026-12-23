@@ -29,6 +29,11 @@ export const api = axios.create({
 api.interceptors.request.use((config) => {
   const accessToken = useAuthStore.getState().accessToken;
   if (accessToken) config.headers.set("Authorization", `Bearer ${accessToken}`);
+  // Docker Desktop + cold DB/Redis: auth and first /me after login can exceed 15s.
+  const path = config.url ?? "";
+  if (path.startsWith("/auth/") || path.startsWith("/me")) {
+    config.timeout = Math.max(config.timeout ?? 0, 90_000);
+  }
   return config;
 });
 

@@ -35,7 +35,7 @@ const TAGLINE_STYLE = {
 
 export default function SplashScreenView() {
   const router = useRouter();
-  const accessToken = useAuthStore((state) => state.accessToken);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const isHydrated = useAuthStore((state) => state.isHydrated);
   const progress = useSharedValue(0);
   const logoOpacity = useSharedValue(0);
@@ -79,12 +79,17 @@ export default function SplashScreenView() {
   useEffect(() => {
     if (!isHydrated) return;
 
+    if (isAuthenticated) {
+      router.replace("/(tabs)/dashboard");
+      return;
+    }
+
     const timer = setTimeout(() => {
-      router.replace(accessToken ? "/(tabs)/dashboard" : "/(auth)/login");
+      router.replace("/(auth)/login");
     }, 2800);
 
     return () => clearTimeout(timer);
-  }, [accessToken, isHydrated, router]);
+  }, [isAuthenticated, isHydrated, router]);
 
   const logoEntranceStyle = useAnimatedStyle(() => ({
     opacity: logoOpacity.value,

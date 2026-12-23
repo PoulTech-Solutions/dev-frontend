@@ -58,7 +58,7 @@ import {
   isOtpEnabled,
   isTokenPayload,
 } from "../../hooks/useAuth";
-import { fetchProfile } from "../../services/authService";
+import { fetchAuthPublicConfig, fetchProfile } from "../../services/authService";
 import { OtpInput } from "../../components/forms/OtpInput";
 import { useOtpResendCooldown } from "../../hooks/useOtpResendCooldown";
 import { useGoogleAuth } from "../../hooks/useGoogleAuth";
@@ -402,6 +402,9 @@ function LoginForm() {
   const { width, height } = useWindowDimensions();
   const isDesktop = width >= 900;
   const completeSignIn = useAuthStore((state) => state.completeSignIn);
+  const isHydrated = useAuthStore((state) => state.isHydrated);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const authedUser = useAuthStore((state) => state.user);
   const loginChallenge = useLoginChallenge();
   const completeLoginOtp = useCompleteLoginOtp();
   const forgotPassword = useForgotPassword();
@@ -438,6 +441,19 @@ function LoginForm() {
   const entrance = useSharedValue(0);
   const passwordRef = useRef<TextInput>(null);
 
+  useEffect(() => {
+    if (isMockAuthEnabled) return;
+    let cancelled = false;
+    void fetchAuthPublicConfig().catch(() => {
+      if (!cancelled) {
+        // Build-time default (OTP off) applies until the API responds.
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const signupParams = useLocalSearchParams<{ email?: string; registered?: string }>();
   const emailForm = useForm<EmailForm>({
     resolver: zodResolver(emailSchema),
@@ -461,6 +477,12 @@ function LoginForm() {
   useEffect(() => {
     entrance.value = withTiming(1, { duration: 400 });
   }, [entrance]);
+
+  useEffect(() => {
+    if (!isHydrated || !isAuthenticated) return;
+    const needsProfileSetup = authedUser?.isProfileComplete === false;
+    router.replace(needsProfileSetup ? "/(auth)/register" : "/(tabs)/dashboard");
+  }, [authedUser?.isProfileComplete, isAuthenticated, isHydrated, router]);
 
   useEffect(() => {
     const prefill = typeof signupParams.email === "string" ? signupParams.email.trim() : "";
@@ -597,6 +619,10 @@ function LoginForm() {
       setBanner("Sign-in succeeded. Change your password in profile settings.");
       setBannerIsError(false);
     }
+    // Let tab auth guards see isAuthenticated before we swap stacks (web).
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
     router.replace(needsProfileSetup ? "/(auth)/register" : "/(tabs)/dashboard");
   };
 
@@ -621,7 +647,8 @@ function LoginForm() {
     }
     if (!isOtpEnabled()) {
       showError(
-        "Sign-in did not return a session. Rebuild the web app with EXPO_PUBLIC_OTP_ENABLED=false and ensure the API has OTP_ENABLED=false.",
+        "Sign-in asked for an email code but this app expected password-only login. Set OTP_ENABLED=false on the API " +
+          "(Docker default) or enable OTP in the app (EXPO_PUBLIC_OTP_ENABLED=true) and reload.",
       );
       return;
     }

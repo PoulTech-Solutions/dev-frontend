@@ -158,7 +158,7 @@ PYTHONPATH=. python scripts/_seed_billing_plans.py
 | F4 | Update unit | Edit allowed fields | Persists | ☐ |
 | F5 | Trash | Soft-delete + confirm | In trash; not active | ☐ |
 | F6 | Restore | From trash | Back active | ☐ |
-| F7 | Purge | Permanent delete + confirm | Gone | ☐ |
+| F7 | Purge | Shed **never billed** → gone; shed **with invoices** → **409**, stays in trash | Matches API | ☐ |
 | F8 | Record book | Open shed-book | Flock + daily records | ☐ |
 | F9 | Daily CRUD | Add / edit / delete day | Persists on reload | ☐ |
 | F10 | Hatchery | If type supports | Create / list OK | ☐ |

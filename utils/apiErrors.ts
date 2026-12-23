@@ -26,6 +26,22 @@ function cleanBackendValidationText(raw: string): string {
 }
 
 /** Backend `details` is a field list on 422, or a plain object (e.g. already_signed_in). */
+function billingPurgeDetailsHint(details: unknown): string | undefined {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
+  const row = details as {
+    open_invoices?: { invoice_no?: string; balance_inr?: string }[];
+  };
+  if (!Array.isArray(row.open_invoices) || !row.open_invoices.length) return undefined;
+  const parts = row.open_invoices
+    .map((inv) => {
+      const no = inv.invoice_no ?? "";
+      const bal = inv.balance_inr ?? "";
+      return bal ? `${no} (₹${bal})` : no;
+    })
+    .filter(Boolean);
+  return parts.length ? parts.join(", ") : undefined;
+}
+
 function fieldErrorLines(details: unknown): string[] {
   if (!Array.isArray(details)) return [];
   return details
@@ -75,6 +91,7 @@ export function parseApiError(error: unknown): ParsedApiError {
     | undefined;
 
   const details = fieldErrorLines(payload?.error?.details);
+  const objectDetailHint = billingPurgeDetailsHint(payload?.error?.details);
   const retryRaw = error.response.headers?.["retry-after"];
   const retryAfterSeconds =
     typeof retryRaw === "string" && /^\d+$/.test(retryRaw) ? Number(retryRaw) : undefined;
@@ -92,10 +109,11 @@ export function parseApiError(error: unknown): ParsedApiError {
       .join(" ");
   }
 
+  const extraDetails = objectDetailHint ? [objectDetailHint] : [];
   return {
     code: payload?.error?.code,
     message: message ? cleanBackendValidationText(message) : undefined,
-    details,
+    details: [...details, ...extraDetails],
     status: error.response.status,
     requestId: payload?.error?.request_id,
     kind: "http",
@@ -117,6 +135,20 @@ function messageForCode(code: string | undefined, t: Translate): string | undefi
       return t("This farm unit can no longer be restored. The 30-day window has ended.");
     case "mitra_unit_cap":
       return t("You can register at most 10 farm units. Remove or deactivate one before adding another.");
+    case "mitra_unit_billing_blocks_purge":
+      return t(
+        "This shed has Bill Book invoices on file. They stay for audit. Restore the shed to collect or cancel invoices, or leave it in Trash. Permanent delete is only allowed when no bills were ever issued.",
+      );
+    case "mitra_billing_use_void":
+      return t("Bill lines cannot be deleted. Cancel the invoice instead.");
+    case "schema_outdated":
+      return t(
+        "The API database needs a migration. Ask your admin to run alembic upgrade head, then restart the API.",
+      );
+    case "already_signed_in":
+      return t(
+        "This account is already signed in elsewhere. On the login screen, choose Sign in on this device, or sign out in the other tab first.",
+      );
     case "invalid_google_token":
       return t("Google sign-in was rejected. Try again, or use email login.");
     case "google_not_configured":

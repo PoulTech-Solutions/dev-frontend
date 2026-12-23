@@ -33,10 +33,22 @@ export function isMockAuthEnabled(): boolean {
   return false;
 }
 
-/** Match backend OTP_ENABLED — default off for local/dev (no email code step in the app). */
-export function isOtpEnabled(): boolean {
+let otpEnabledFromApi: boolean | null = null;
+
+/** After GET /auth/config, follow the API so Docker/env drift does not break login. */
+export function syncOtpEnabledFromApi(otpEnabled: boolean): void {
+  otpEnabledFromApi = otpEnabled;
+}
+
+function otpEnabledFromBuildEnv(): boolean {
   const flag = process.env.EXPO_PUBLIC_OTP_ENABLED?.trim().toLowerCase();
   if (flag === "true") return true;
   if (flag === "false") return false;
   return false;
+}
+
+/** Match backend OTP_ENABLED — default off for local/dev (no email code step in the app). */
+export function isOtpEnabled(): boolean {
+  if (otpEnabledFromApi !== null) return otpEnabledFromApi;
+  return otpEnabledFromBuildEnv();
 }

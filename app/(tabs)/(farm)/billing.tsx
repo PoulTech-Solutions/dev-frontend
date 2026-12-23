@@ -17,6 +17,7 @@ import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
   useBillingCustomers,
   useCreateMitraBilling,
+  useFarmCustomerPriorBalance,
   useMitraBilling,
   useMitraBillingInventory,
   useMitraBillingSettings,
@@ -48,9 +49,12 @@ import {
   RECEIVED_PAY_MODES,
   addonsExcluded,
   billAddonTotal,
-  goodsBalanceDue,
+  enrichLinesForPayment,
+  goodsBalanceDueForInvoice,
+  lineBillAmount,
   lineGoodsAmount,
-  paymentUpdateBlocker,
+  paymentUpdateBlockerForInvoice,
+  resolvedIncludedPriorInr,
   TRANSACTION_FILTERS,
   TRANSACTION_PAY_MODE_FILTERS,
   allocatePayment,
@@ -115,7 +119,7 @@ function money(value: number | string | null | undefined): number {
 }
 
 function billLineFromSale(sale: BillingSale): BillLine {
-  return {
+  const line: BillLine = {
     saleId: sale.id,
     amountInr: money(sale.amount_inr),
     receivedInr: money(sale.received_inr),
@@ -129,7 +133,11 @@ function billLineFromSale(sale: BillingSale): BillLine {
     billKind: sale.bill_kind || undefined,
     qtyUnitKey: sale.qty_unit,
     item: sale.item,
+    includedPriorInr: money(sale.included_prior_inr ?? 0) || undefined,
   };
+  const prior = resolvedIncludedPriorInr(line, undefined, sale.remarks);
+  if (prior > 0) line.includedPriorInr = prior;
+  return line;
 }
 
 function placeLine(parts: Array<string | null | undefined>): string {
@@ -182,6 +190,8 @@ export default function BillingScreen() {
   const category = billCategory(billKind);
   const [billDate, setBillDate] = useState(todayDisplay());
   const [customerName, setCustomerName] = useState(demoMode ? "Aarav Poultry Traders" : "");
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
+  const [customerCodeInput, setCustomerCodeInput] = useState("");
   const [partyAddress, setPartyAddress] = useState("");
   const [partyContact, setPartyContact] = useState("");
   const [gstOn, setGstOn] = useState(false);
@@ -201,7 +211,9 @@ export default function BillingScreen() {
   const [message, setMessage] = useState("");
   const [messageIsError, setMessageIsError] = useState(false);
   const [selectedFarmId, setSelectedFarmId] = useState<string | null>(null);
-  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(params.unitId ?? null);
+  const initialUnitId =
+    params.unitId && params.unitId !== "null" && params.unitId !== "undefined" ? params.unitId : null;
+  const [selectedUnitId, setSelectedUnitId] = useState<string | null>(initialUnitId);
   const [hamaliInr, setHamaliInr] = useState("");
   const [transportInr, setTransportInr] = useState("");
   const [partyEmail, setPartyEmail] = useState("");
@@ -316,7 +328,17 @@ export default function BillingScreen() {
       grand: paise(taxable + tax + addonTotal),
     };
   }, [gstOn, lineTotal, addonTotal, gstRate, sellerGstin, buyerGstin, hsnCode, placeOfSupply]);
-  const payableTotal = gstQuote?.grand ?? invoiceTotal;
+  const farmPriorQuery = useFarmCustomerPriorBalance(
+    selectedFarmId,
+    selectedCustomerId,
+    liveApi && viewMode === "create" && Boolean(selectedFarmId) && Boolean(selectedCustomerId),
+  );
+  const farmPriorTotal = useMemo(
+    () => (liveApi && farmPriorQuery.data ? money(farmPriorQuery.data.total_inr) : 0),
+    [liveApi, farmPriorQuery.data],
+  );
+  const farmPriorItems = farmPriorQuery.data?.items ?? [];
+  const payableTotal = paise((gstQuote?.grand ?? invoiceTotal) + farmPriorTotal);
   const previewReceived = useMemo(() => {
     if (payStatus === "partial") {
       const raw = Number(amountReceived.trim());
@@ -328,7 +350,21 @@ export default function BillingScreen() {
 
   const profitQuery = useMitraProfit(selectedUnitId, liveApi && !isCustomer && mitraRead);
   const createSale = useCreateMitraBilling(selectedUnitId);
-  const customerSuggestQuery = useBillingCustomers(customerName, liveApi && viewMode === "create");
+  const customerLookup = customerCodeInput.trim() || customerName;
+  const customerSuggestQuery = useBillingCustomers(customerLookup, liveApi && viewMode === "create");
+
+  useEffect(() => {
+    if (!liveApi || selectedCustomerId || !customerCodeInput.trim()) return;
+    const code = customerCodeInput.trim().toUpperCase();
+    const match = customerSuggestQuery.data?.items.find((row) => row.customer_code.toUpperCase() === code);
+    if (!match) return;
+    setCustomerName(match.name);
+    setSelectedCustomerId(match.id);
+    if (match.address) setPartyAddress(match.address);
+    if (match.contact_phone) setPartyContact(match.contact_phone);
+    if (match.email) setPartyEmail(match.email);
+  }, [liveApi, selectedCustomerId, customerCodeInput, customerSuggestQuery.data]);
+
   const refetchFarms = farmsQuery.refetch;
   const refetchUnits = unitsQuery.refetch;
 
@@ -395,6 +431,13 @@ export default function BillingScreen() {
   }, [liveApi, selectedFarm, params.unitId, selectedUnitId]);
 
   const allShedIds = useMemo(() => farms.flatMap((farm) => farm.sheds.map((shed) => shed.id)), [farms]);
+  const refreshShedInventoryCaches = useCallback(() => {
+    const ids = new Set(allShedIds);
+    if (selectedUnitId && selectedUnitId !== "null") ids.add(selectedUnitId);
+    for (const id of ids) {
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory", id] });
+    }
+  }, [allShedIds, selectedUnitId, qc]);
   const allBillingQueries = useQueries({
     queries: allShedIds.map((unitId) => ({
       queryKey: ["mitra", "billing", unitId],
@@ -476,6 +519,11 @@ export default function BillingScreen() {
           invoiceDate: formatInvoiceDate(sale.sale_date),
           createdAt: sale.created_at,
           customerName: sale.buyer,
+          billingCustomerId: sale.billing_customer_id || undefined,
+          customerCode: sale.customer_code || undefined,
+          includedPriorInr: money(sale.included_prior_inr ?? 0) || undefined,
+          priorIncludes: parsedRemarks.priorIncludes.length ? parsedRemarks.priorIncludes : undefined,
+          rolledIntoInvoiceNo: parsedRemarks.rolledIntoInvoiceNo,
           hamaliInr: money(sale.hamali_inr),
           transportInr: money(sale.transport_inr),
           receivedInr: money(sale.received_inr),
@@ -580,7 +628,7 @@ export default function BillingScreen() {
     const toIso = filterDateTo.trim() ? toIsoDate(filterDateTo.trim()) : fromIso;
     return source.filter((invoice) => {
       if (q) {
-        const hay = `${invoice.invoiceNumber} ${invoice.customerName}`.toLowerCase();
+        const hay = `${invoice.invoiceNumber} ${invoice.customerName} ${invoice.customerCode ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       if (fromIso || toIso) {
@@ -625,7 +673,8 @@ export default function BillingScreen() {
     (txFilter !== "all" ? 1 : 0) +
     (shedFilter !== "all" ? 1 : 0) +
     (modeFilter !== "all" ? 1 : 0) +
-    (filterDateFrom.trim() || filterDateTo.trim() ? 1 : 0);
+    (filterDateFrom.trim() || filterDateTo.trim() ? 1 : 0) +
+    (invoiceSearch.trim() ? 1 : 0);
   const clearTransactionFilters = () => {
     setTxFilter("all");
     setShedFilter("all");
@@ -767,7 +816,8 @@ export default function BillingScreen() {
       rateUnit,
       qtyUnit,
     });
-    const billGrand = paise(gstQuote?.grand ?? total + hamaliValue + transportValue);
+    const goodsGrand = paise(gstQuote?.grand ?? total + hamaliValue + transportValue);
+    const billGrand = paise(goodsGrand + (liveApi && selectedCustomerId ? farmPriorTotal : 0));
     const received = receivedForStatus(payStatus, billGrand, amountReceived);
     if (received === null) {
       setMessage(t("For a partly paid bill, enter an amount received that is more than 0 and less than the total."));
@@ -814,6 +864,12 @@ export default function BillingScreen() {
         ifsc: ownerPayment.ifsc || undefined,
         upi: ownerPayment.upi || undefined,
         customerName: customerName.trim(),
+        customerCode: customerCodeInput.trim() || undefined,
+        billingCustomerId: selectedCustomerId || undefined,
+        includedPriorInr: farmPriorTotal > 0 ? farmPriorTotal : undefined,
+        priorIncludes: farmPriorItems.length
+          ? farmPriorItems.map((item) => ({ invoiceNo: item.invoice_no, amountInr: money(item.balance_inr) }))
+          : undefined,
         items,
         gst: gstQuote ?? undefined,
       };
@@ -824,7 +880,7 @@ export default function BillingScreen() {
           editingVoidedNow = true;
           setEditing({ ...editing, voided: true });
           void qc.invalidateQueries({ queryKey: ["mitra", "billing"] });
-          void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory"] });
+          refreshShedInventoryCaches();
         }
         const saved = await createSale.mutateAsync({
           invoice_no: invoiceNumber,
@@ -840,6 +896,8 @@ export default function BillingScreen() {
           party_contact_phone: partyContact.trim() || null,
           party_address: partyAddress.trim() || null,
           party_email: partyEmail.trim() || null,
+          billing_customer_id: selectedCustomerId,
+          include_farm_prior_balance: Boolean(selectedCustomerId),
           bill_kind: billKind,
           rate_unit: billUnitKey(rateUnit),
           remarks: encodeInvoiceRemarks({
@@ -1002,10 +1060,11 @@ export default function BillingScreen() {
     const confirmVoid = async () => {
       await voidBillingInvoice(invoice.unitId!, invoice.invoiceNumber);
       void qc.invalidateQueries({ queryKey: ["mitra", "billing"] });
-      void qc.invalidateQueries({ queryKey: ["mitra", "billing-inventory"] });
+      refreshShedInventoryCaches();
       void qc.invalidateQueries({ queryKey: ["mitra", "profit"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "record-book"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farm-customer-prior"] });
       setMessage(t("Invoice cancelled. Sellable stock has been restored."));
       setMessageIsError(false);
     };
@@ -1022,13 +1081,14 @@ export default function BillingScreen() {
 
   const handleRecordPayment = async (invoice: InvoiceRecord) => {
     if (!liveApi || !mitraWrite || !invoice.unitId || invoice.voided) return;
-    const blocker = paymentUpdateBlocker(invoice.lines, txSettingsQuery.data);
+    const blocker = paymentUpdateBlockerForInvoice(invoice, txSettingsQuery.data);
     if (blocker) {
       setMessage(t(blocker));
       setMessageIsError(true);
       return;
     }
-    const due = goodsBalanceDue(invoice.lines);
+    const payLines = enrichLinesForPayment(invoice.lines, invoice);
+    const due = goodsBalanceDueForInvoice(invoice);
     const amount = updateTo === "paid" ? due : paise(Number(paymentInput.trim()));
     if (updateTo === "partial" && (!paymentInput.trim() || !Number.isFinite(amount) || amount <= 0 || amount >= due)) {
       setMessage(t("For a part payment, enter an amount more than 0 and less than the balance due."));
@@ -1037,7 +1097,7 @@ export default function BillingScreen() {
     }
     if (amount <= 0) return;
     const updates = allocatePayment(
-      (invoice.lines ?? []).map((line) => ({ id: line.saleId, amount: lineGoodsAmount(line), received: line.receivedInr })),
+      payLines.map((line) => ({ id: line.saleId, amount: lineBillAmount(line), received: line.receivedInr })),
       amount,
     );
     if (!updates.length) return;
@@ -1045,7 +1105,7 @@ export default function BillingScreen() {
     setMessage("");
     try {
       // The server keeps quantity × rate as the new total (hamali/transport left out).
-      const before = new Map((invoice.lines ?? []).map((line) => [line.saleId, lineGoodsAmount(line)]));
+      const before = new Map(payLines.map((line) => [line.saleId, lineBillAmount(line)]));
       let totalChanged = false;
       for (const update of updates) {
         const saved = await updateBillingSale(invoice.unitId, update.id, {
@@ -1341,11 +1401,11 @@ export default function BillingScreen() {
                     const due = balanceDue(tx);
                     const received = tx.receivedInr ?? tx.total;
                     const addons = billAddonTotal(tx.lines);
-                    const goodsDue = goodsBalanceDue(tx.lines);
+                    const goodsDue = goodsBalanceDueForInvoice(tx);
                     const goodsTotal = paise((tx.lines ?? []).reduce((sum, line) => sum + lineGoodsAmount(line), 0));
                     const notCollected = tx.addonsExcluded ? ` · ${t("not collected")}` : "";
                     const canUpdate = liveApi && mitraWrite && Boolean(tx.unitId) && !tx.voided && due > 0 && goodsDue > 0;
-                    const updateBlocker = canUpdate ? paymentUpdateBlocker(tx.lines, txSettingsQuery.data) : null;
+                    const updateBlocker = canUpdate ? paymentUpdateBlockerForInvoice(tx, txSettingsQuery.data) : null;
                     const busy = sharingInvoiceId !== null;
                     const rowText = { color: colors.ink, fontFamily: "Poppins_400Regular", fontSize: 12 } as const;
                     const labelText = { color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 } as const;
@@ -1379,6 +1439,11 @@ export default function BillingScreen() {
                               <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 16 }}>
                                 {tx.customerName}
                               </Text>
+                              {tx.customerCode ? (
+                                <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
+                                  {t("Customer ID")}: {tx.customerCode}
+                                </Text>
+                              ) : null}
                               <Text style={{ marginTop: 2, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
                                 {tx.invoiceNumber} · {tx.invoiceDate}
                                 {tx.replacesInvoiceNo ? ` · ${t("replaces")} ${tx.replacesInvoiceNo}` : ""}
@@ -1424,6 +1489,23 @@ export default function BillingScreen() {
                                 <Text style={rowText}>{formatCurrency(paise(item.quantity * item.unitPrice), language)}</Text>
                               </View>
                             ))}
+                            {tx.priorIncludes?.length ? (
+                              <View style={{ marginTop: 4, gap: 4 }}>
+                                <Text style={[labelText, { fontFamily: "Poppins_600SemiBold" }]}>{t("Prior balance (this farm)")}</Text>
+                                <ScrollView nestedScrollEnabled style={{ maxHeight: tx.priorIncludes.length > 4 ? 120 : undefined }}>
+                                  {tx.priorIncludes.map((ref) => (
+                                    <Text key={ref.invoiceNo} style={rowText}>
+                                      {ref.invoiceNo} — {formatCurrency(ref.amountInr, language)}
+                                    </Text>
+                                  ))}
+                                </ScrollView>
+                              </View>
+                            ) : null}
+                            {tx.rolledIntoInvoiceNo ? (
+                              <Text style={[rowText, { color: colors.muted }]}>
+                                {t("Included in")} {tx.rolledIntoInvoiceNo}
+                              </Text>
+                            ) : null}
                             {tx.hamaliInr ? (
                               <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
                                 <Text style={labelText}>
@@ -1820,7 +1902,7 @@ export default function BillingScreen() {
                       <TextInput
                         accessibilityLabel={t("Search transactions")}
                         onChangeText={setInvoiceSearch}
-                        placeholder={t("Search invoice or party")}
+                        placeholder={t("Search invoice, party, or customer ID")}
                         placeholderTextColor="#94A3B8"
                         style={[fieldStyle, { flex: 1 }]}
                         value={invoiceSearch}
@@ -2025,6 +2107,11 @@ export default function BillingScreen() {
                                   party: (
                                     <Text numberOfLines={1} style={[cellText, { fontFamily: "Poppins_600SemiBold" }]}>
                                       {invoice.customerName}
+                                      {invoice.customerCode ? (
+                                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+                                          {` · ${invoice.customerCode}`}
+                                        </Text>
+                                      ) : null}
                                       {invoice.items.length > 1 ? (
                                         <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
                                           {`  ${invoice.items.length} ${t("items")}`}
@@ -2286,11 +2373,30 @@ export default function BillingScreen() {
                       </Text>
                       <TextInput
                         accessibilityLabel={t("Customer / party name")}
-                        onChangeText={setCustomerName}
+                        onChangeText={(value) => {
+                          setCustomerName(value);
+                          setSelectedCustomerId(null);
+                          setCustomerCodeInput("");
+                        }}
                         placeholder={t("Enter customer name")}
                         placeholderTextColor="#94A3B8"
                         style={fieldStyle}
                         value={customerName}
+                      />
+                      <Text style={{ marginTop: 10, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 11 }}>
+                        {t("Customer ID")}
+                      </Text>
+                      <TextInput
+                        accessibilityLabel={t("Customer ID")}
+                        autoCapitalize="characters"
+                        onChangeText={(value) => {
+                          setCustomerCodeInput(value.toUpperCase());
+                          setSelectedCustomerId(null);
+                        }}
+                        placeholder={t("e.g. CUST-00001")}
+                        placeholderTextColor="#94A3B8"
+                        style={[fieldStyle, { marginTop: 4 }]}
+                        value={customerCodeInput}
                       />
                       {liveApi && customerSuggestQuery.data?.items.length ? (
                         <View
@@ -2308,6 +2414,8 @@ export default function BillingScreen() {
                               key={row.id}
                               onPress={() => {
                                 setCustomerName(row.name);
+                                setSelectedCustomerId(row.id);
+                                setCustomerCodeInput(row.customer_code);
                                 if (row.address) setPartyAddress(row.address);
                                 if (row.contact_phone) setPartyContact(row.contact_phone);
                                 if (row.email) setPartyEmail(row.email);
@@ -2315,9 +2423,10 @@ export default function BillingScreen() {
                               style={{ paddingHorizontal: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.line }}
                             >
                               <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>{row.name}</Text>
-                              {row.contact_phone ? (
-                                <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>{row.contact_phone}</Text>
-                              ) : null}
+                              <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+                                {row.customer_code}
+                                {row.contact_phone ? ` · ${row.contact_phone}` : ""}
+                              </Text>
                             </Pressable>
                           ))}
                         </View>
@@ -2519,6 +2628,43 @@ export default function BillingScreen() {
                         />
                       </View>
                     </View>
+
+                    {liveApi && selectedCustomerId && farmPriorTotal > 0 ? (
+                      <View
+                        style={{
+                          borderWidth: 1,
+                          borderColor: colors.line,
+                          borderRadius: 14,
+                          backgroundColor: colors.cardSoft,
+                          padding: 12,
+                          gap: 8,
+                        }}
+                      >
+                        <Text style={{ color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+                          {t("Prior balance (this farm)")}
+                        </Text>
+                        <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 15 }}>
+                          {formatCurrency(farmPriorTotal, language)}
+                        </Text>
+                        <ScrollView
+                          nestedScrollEnabled
+                          style={{ maxHeight: farmPriorItems.length > 3 ? 140 : undefined }}
+                          showsVerticalScrollIndicator
+                        >
+                          {farmPriorItems.map((item) => (
+                            <Text
+                              key={`${item.unit_id}-${item.invoice_no}`}
+                              style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, marginBottom: 4 }}
+                            >
+                              {item.invoice_no} — {formatCurrency(money(item.balance_inr), language)}
+                            </Text>
+                          ))}
+                        </ScrollView>
+                        <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 10 }}>
+                          {t("Added to total payable. Older bills will show as included in this invoice.")}
+                        </Text>
+                      </View>
+                    ) : null}
 
                     <View
                       style={{

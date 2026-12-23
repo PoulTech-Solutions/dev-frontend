@@ -1,4 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+/** Route/query sometimes passes the literal string "null" — never call the API with that. */
+export function mitraUnitIdReady(unitId: string | null | undefined): unitId is string {
+  return Boolean(unitId) && unitId !== "null" && unitId !== "undefined";
+}
 import {
   createBillingSale,
   createBillingCustomer,
@@ -14,6 +19,7 @@ import {
   deleteGstRateSlab,
   deleteHatcheryBatch,
   exportFarmUnit,
+  fetchFarmCustomerPriorBalance,
   fetchMitraDashboard,
   fetchProfitSummary,
   getBillingSettings,
@@ -196,21 +202,23 @@ export function usePurgeMitraUnit() {
 }
 
 export function useMitraBilling(unitId: string | null | undefined, enabled = true) {
-  const live = useLiveMarketApiEnabled(enabled && Boolean(unitId));
+  const ready = mitraUnitIdReady(unitId);
+  const live = useLiveMarketApiEnabled(enabled && ready);
   return useQuery({
-    queryKey: ["mitra", "billing", unitId],
+    queryKey: ["mitra", "billing", ready ? unitId : "none"],
     queryFn: () => listBillingSales(unitId!, { limit: 200 }),
-    enabled: live && Boolean(unitId),
+    enabled: live && ready,
     staleTime: 20_000,
   });
 }
 
 export function useMitraBillingInventory(unitId: string | null | undefined, enabled = true) {
-  const live = useLiveMarketApiEnabled(enabled && Boolean(unitId));
+  const ready = mitraUnitIdReady(unitId);
+  const live = useLiveMarketApiEnabled(enabled && ready);
   return useQuery({
-    queryKey: ["mitra", "billing-inventory", unitId],
+    queryKey: ["mitra", "billing-inventory", ready ? unitId : "none"],
     queryFn: () => getBillingInventory(unitId!),
-    enabled: live && Boolean(unitId),
+    enabled: live && ready,
     staleTime: 15_000,
   });
 }
@@ -223,6 +231,20 @@ export function useBillingCustomers(search: string, enabled = true) {
     queryFn: () => listBillingCustomers({ q: q || undefined, limit: 12 }),
     enabled: live && q.length >= 2,
     staleTime: 30_000,
+  });
+}
+
+export function useFarmCustomerPriorBalance(
+  farmId: string | null | undefined,
+  customerId: string | null | undefined,
+  enabled = true,
+) {
+  const live = useLiveMarketApiEnabled(enabled);
+  return useQuery({
+    queryKey: ["mitra", "farm-customer-prior", farmId, customerId],
+    queryFn: () => fetchFarmCustomerPriorBalance(farmId!, customerId!),
+    enabled: live && Boolean(farmId) && Boolean(customerId),
+    staleTime: 15_000,
   });
 }
 
@@ -239,6 +261,8 @@ export function useCreateMitraBilling(unitId: string | null | undefined) {
       void qc.invalidateQueries({ queryKey: ["mitra", "profit", unitId] });
       void qc.invalidateQueries({ queryKey: ["mitra", "dashboard"] });
       void qc.invalidateQueries({ queryKey: ["mitra", "record-book"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "farm-customer-prior"] });
+      void qc.invalidateQueries({ queryKey: ["mitra", "billing-customers"] });
     },
   });
 }

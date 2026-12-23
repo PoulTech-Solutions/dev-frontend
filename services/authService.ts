@@ -1,6 +1,18 @@
 import { api } from "./api";
 import { mapBackendRole, mapProfileToAuthUser } from "./authMapper";
 import type { AuthUser } from "../store/useAuthStore";
+import { syncOtpEnabledFromApi } from "../utils/apiConfig";
+
+export interface AuthPublicConfig {
+  otp_enabled: boolean;
+}
+
+/** Unauthenticated — call on login screen so OTP UI matches OTP_ENABLED on the API. */
+export async function fetchAuthPublicConfig(): Promise<AuthPublicConfig> {
+  const { data } = await api.get<AuthPublicConfig>("/auth/config");
+  syncOtpEnabledFromApi(data.otp_enabled);
+  return data;
+}
 
 export interface OtpChallenge {
   otp_required?: boolean;

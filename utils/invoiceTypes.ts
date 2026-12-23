@@ -7,6 +7,13 @@ export interface InvoiceItem {
 export interface InvoiceData {
   invoiceNumber: string;
   customerName: string;
+  billingCustomerId?: string;
+  customerCode?: string;
+  /** Farm prior balance included on this collecting invoice. */
+  includedPriorInr?: number;
+  priorIncludes?: { invoiceNo: string; amountInr: number }[];
+  /** This invoice's open balance was moved onto another invoice. */
+  rolledIntoInvoiceNo?: string;
   /** Owner / contact person name (Bill From + signatory). */
   sellerName: string;
   sellerPhone?: string;
