@@ -54,6 +54,7 @@ const MODULES: ModuleCard[] = [
     icon: "wallet-outline",
     color: "#7C3AED",
     background: "#EDE9FE",
+    href: "/(tabs)/(farm)/salary-expenses",
   },
   {
     id: 5,

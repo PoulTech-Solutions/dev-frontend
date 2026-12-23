@@ -16,7 +16,28 @@ export interface SheetRow {
   name: string;
   quantity: string;
   rate: string;
+  /** Standard sheet material: the name cannot be edited or removed. */
+  fixed?: boolean;
 }
+
+/** The raw materials printed on the sheet, each with older spellings that map onto it. */
+export const FIXED_RAW_MATERIALS: { name: string; aliases?: string[] }[] = [
+  { name: "Maize" },
+  { name: "Rice", aliases: ["broken rice"] },
+  { name: "DORB" },
+  { name: "Soya", aliases: ["soya doc"] },
+  { name: "GNE" },
+  { name: "Rapeseed", aliases: ["rapeseed doc"] },
+  { name: "DDGS" },
+  { name: "Fish", aliases: ["fish meal"] },
+  { name: "Sunflower", aliases: ["sunflower doc"] },
+  { name: "LSP" },
+  { name: "Marble" },
+  { name: "DCP / MCP", aliases: ["dcp/mcp", "dcp", "mcp"] },
+  { name: "Salt" },
+  { name: "Soda" },
+  { name: "Lysine" },
+];
 
 export function parseAmount(value: string | number | null | undefined): number {
   if (value === null || value === undefined || value === "") return 0;

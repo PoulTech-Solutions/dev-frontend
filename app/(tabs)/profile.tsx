@@ -350,7 +350,7 @@ export default function ProfileScreen() {
     : localPlan.summary;
   const planPriceLabel = useLiveBilling
     ? hasLiveSubscription
-      ? `${formatPaiseInr(activeLivePlan!.price_paise)} ${t(planPeriodLabel(String(activeLivePlan!.interval)))}`
+      ? `${formatPaiseInr(activeLivePlan!.offer_price_paise ?? activeLivePlan!.price_paise)} ${t(planPeriodLabel(String(activeLivePlan!.interval)))}`
       : t("No active subscription")
     : `₹${n(localPlan.price)} ${t(localPlan.period)}`;
   const planColor = useLiveBilling ? (hasLiveSubscription ? "#15803D" : "#64748B") : localPlan.color;
@@ -1050,6 +1050,13 @@ export default function ProfileScreen() {
                 <Text style={{ marginTop: 10, color: colors.ink, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
                   {planPriceLabel} · {t("Renews on")} {renewLabel}
                 </Text>
+                {useLiveBilling && hasLiveSubscription ? (
+                  <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+                    {liveSubscription.data?.farm_limit
+                      ? `${liveSubscription.data.farms_used ?? 0} / ${liveSubscription.data.farm_limit} ${t("farms used")}`
+                      : t("Unlimited farms")}
+                  </Text>
+                ) : null}
                 <View style={{ marginTop: 10, gap: 5 }}>
                   {planFeatures.map((feature) => (
                     <View key={feature} style={{ flexDirection: "row", alignItems: "center" }}>

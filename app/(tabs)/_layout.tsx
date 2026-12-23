@@ -78,6 +78,7 @@ export default function TabLayout() {
       <Tabs.Screen name="(farm)/billing" options={{ href: null }} />
       <Tabs.Screen name="(farm)/shed-book" options={{ href: null }} />
       <Tabs.Screen name="(farm)/feed-formulation" options={{ href: null }} />
+      <Tabs.Screen name="(farm)/salary-expenses" options={{ href: null }} />
       <Tabs.Screen name="market-updates" options={{ href: null }} />
     </Tabs>
   );

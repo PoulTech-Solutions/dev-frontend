@@ -48,7 +48,10 @@ function asPricing(checkout: CheckoutResponse | null, plan: BillingPlan | null):
     typeof p.subtotal_paise === "number"
       ? p.subtotal_paise
       : plan?.price_paise ?? checkout?.total_paise ?? 0;
-  const discount = typeof p.discount_paise === "number" ? p.discount_paise : 0;
+  const discount =
+    typeof p.discount_paise === "number"
+      ? p.discount_paise
+      : subtotal - (plan?.offer_price_paise ?? subtotal);
   const tax = typeof p.tax_paise === "number" ? p.tax_paise : 0;
   const total =
     typeof p.total_paise === "number"
@@ -624,7 +627,7 @@ export function RazorpayCheckoutModal({
             >
               {isMockCheckout
                 ? pricing.tax_paise > 0
-                  ? `${t("Plan price")} ${formatPaiseInr(pricing.subtotal_paise)} + ${t("GST")}${
+                  ? `${t("Plan price")} ${formatPaiseInr(pricing.subtotal_paise - pricing.discount_paise)} + ${t("GST")}${
                       gstPct > 0 ? ` ${gstPct}%` : ""
                     } = ${t("Total payable")} ${amountLabel}. ${t("No real money is charged in test mode.")}`
                   : t("No real money is charged in test mode.")
