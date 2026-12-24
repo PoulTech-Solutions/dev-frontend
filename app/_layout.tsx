@@ -14,6 +14,7 @@ import { useEffect } from "react";
 import { useAuthStore } from "../store/useAuthStore";
 import { appQueryClient } from "../services/appQueryClient";
 import { useThemeStore } from "../store/useThemeStore";
+import { AppBootScreen } from "../components/ui/AppBootScreen";
 import { LanguageProvider } from "../utils/i18n";
 
 SplashScreen.setOptions({ duration: 450, fade: true });
@@ -77,7 +78,13 @@ export default function RootLayout() {
     });
   }, [isReady]);
 
-  if (!isReady) return null;
+  if (!isReady) {
+    return (
+      <LanguageProvider>
+        <AppBootScreen />
+      </LanguageProvider>
+    );
+  }
 
   return (
     <QueryClientProvider client={appQueryClient}>

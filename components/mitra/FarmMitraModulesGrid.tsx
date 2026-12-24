@@ -36,6 +36,7 @@ const MODULES: ModuleCard[] = [
     icon: "nutrition-outline",
     color: "#B45309",
     background: "#FEF3C7",
+    href: "/(tabs)/(farm)/feed-formulation",
   },
   {
     id: 3,

@@ -1,23 +1,19 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Tabs, useRouter } from "expo-router";
-import { useEffect } from "react";
+import { Redirect, Tabs } from "expo-router";
 import { AppMobileHeader, AppTabBar } from "../../components/navigation/AppTabBar";
+import { AppBootScreen } from "../../components/ui/AppBootScreen";
 import { useAppLayout } from "../../hooks/useAppLayout";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useLanguage } from "../../utils/i18n";
 
 export default function TabLayout() {
-  const router = useRouter();
   const { t } = useLanguage();
   const { sidebarVisible: showSidebar } = useAppLayout();
   const isHydrated = useAuthStore((state) => state.isHydrated);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
 
-  useEffect(() => {
-    if (isHydrated && !isAuthenticated) {
-      router.replace("/(auth)/login");
-    }
-  }, [isAuthenticated, isHydrated, router]);
+  if (!isHydrated) return <AppBootScreen />;
+  if (!isAuthenticated) return <Redirect href="/(auth)/login" />;
 
   return (
     <Tabs
@@ -77,6 +73,7 @@ export default function TabLayout() {
       <Tabs.Screen name="profile" options={{ href: null }} />
       <Tabs.Screen name="(farm)/billing" options={{ href: null }} />
       <Tabs.Screen name="(farm)/shed-book" options={{ href: null }} />
+      <Tabs.Screen name="(farm)/feed-formulation" options={{ href: null }} />
       <Tabs.Screen name="market-updates" options={{ href: null }} />
     </Tabs>
   );

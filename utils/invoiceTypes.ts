@@ -7,6 +7,13 @@ export interface InvoiceItem {
 export interface InvoiceData {
   invoiceNumber: string;
   customerName: string;
+  billingCustomerId?: string;
+  customerCode?: string;
+  /** Farm prior balance included on this collecting invoice. */
+  includedPriorInr?: number;
+  priorIncludes?: { invoiceNo: string; amountInr: number }[];
+  /** This invoice's open balance was moved onto another invoice. */
+  rolledIntoInvoiceNo?: string;
   /** Owner / contact person name (Bill From + signatory). */
   sellerName: string;
   sellerPhone?: string;
@@ -31,9 +38,6 @@ export interface InvoiceData {
   payMode?: string;
   /** Cancelled bills print a CANCELLED mark. */
   voided?: boolean;
-  /** Customer's unpaid balance on earlier bills when this bill was made (not part of this bill's amount). */
-  previousBalanceInr?: number;
-  previousBillNos?: string[];
   items: InvoiceItem[];
   /** Non-GST charges printed as separate lines (hamali / transport). */
   hamaliInr?: number;

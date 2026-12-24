@@ -628,6 +628,13 @@ export default function ShedBookScreen() {
       setMessage(t("Enter a full date (DD/MM/YYYY) and flock size."));
       return;
     }
+    const flockNow = Number(flockSize) || 0;
+    const deadNow = Number(mortality) || 0;
+    const cullsNow = Number(typeFields.culls_removed) || 0;
+    if (deadNow + cullsNow > flockNow) {
+      setMessage(t("Mortality plus culls cannot be more than the flock size."));
+      return;
+    }
     const layingEntry = useLayerPhases && period === "laying";
     const goodEggs = Number(typeFields.good_eggs) || 0;
     const brokenEggs = Number(typeFields.broken_eggs) || 0;

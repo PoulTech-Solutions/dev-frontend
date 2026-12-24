@@ -2,7 +2,17 @@ import { Ionicons } from "@expo/vector-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { useFocusEffect, useLocalSearchParams, useRouter, type Href } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { FarmUnitTypeSelect } from "../../../components/farm/FarmUnitTypeSelect";
 import { LayerFlockSetupFields, resetLayerFlockForm } from "../../../components/farm/LayerFlockSetupFields";
@@ -19,6 +29,7 @@ import { useLiveMarketApiEnabled } from "../../../hooks/useMarketDemoMode";
 import {
   useMitraFarmTypes,
   useDeleteMitraUnit,
+  useMitraBilling,
   useMitraTrashedFarms,
   useMitraTrashedUnits,
   usePurgeMitraFarm,
@@ -76,6 +87,25 @@ export default function FarmRecordsScreen() {
   const purgeUnit = usePurgeMitraUnit();
   const restoreFarmProfile = useRestoreMitraFarm();
   const purgeFarmProfileMutation = usePurgeMitraFarm();
+  const [billHistoryUnit, setBillHistoryUnit] = useState<TrashedFarmUnit | null>(null);
+  const billHistoryQuery = useMitraBilling(billHistoryUnit?.id, liveApi && Boolean(billHistoryUnit));
+  const billHistoryInvoices = useMemo(() => {
+    const items = billHistoryQuery.data?.items ?? [];
+    const map = new Map<string, { buyer: string; balance: number; voided: boolean }>();
+    for (const row of items) {
+      const key = row.invoice_no;
+      const prev = map.get(key);
+      const bal = Number(row.balance_inr ?? 0);
+      const voided = Boolean(row.voided_at);
+      if (!prev) {
+        map.set(key, { buyer: row.buyer, balance: bal, voided });
+      } else {
+        prev.balance += bal;
+        prev.voided = prev.voided && voided;
+      }
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [billHistoryQuery.data?.items]);
   const queryClient = useQueryClient();
   const refreshBillingFarms = () => {
     void queryClient.invalidateQueries({ queryKey: ["mitra", "farms"] });
@@ -388,7 +418,7 @@ export default function FarmRecordsScreen() {
       const choice = await confirmPurgeShedExportOffer({
         title: t("Delete shed forever?"),
         message: `${label}\n\n${t(
-          "This permanently erases flock records and billing for this shed. Download the full record-book PDF first (week 1 through 102 from hatch, or from GPD/PPD/HHD entry) — or delete without saving.",
+          "Permanent delete removes flock records only when this shed has no Bill Book invoices. If you issued bills, restore the shed to collect or cancel them, or leave it in Trash. Download the flock-book PDF first if you need a copy.",
         )}`,
         pdfLabel: t("Download PDF"),
         deleteLabel: t("Delete without saving"),
@@ -856,7 +886,9 @@ export default function FarmRecordsScreen() {
                         {t("Trashed sheds")}
                       </Text>
                       <Text style={{ marginBottom: 12, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
-                        {t("Restore within 30 days, or delete forever and download the full flock-book PDF first.")}
+                        {t(
+                          "Bills on trashed sheds are kept for audit (view Bill history). Restore to collect or cancel open dues. Permanent delete works only when no invoices were ever issued.",
+                        )}
                       </Text>
                       {trashedShedsForSelectedFarm.map((unit) => (
                         <View
@@ -875,7 +907,24 @@ export default function FarmRecordsScreen() {
                             {farmTypeLabel(unit.farm_type)}
                             {unit.hatch_date ? ` · ${t("Hatch")} ${unit.hatch_date}` : ""}
                           </Text>
-                          <View style={{ flexDirection: "row", gap: 8, marginTop: 12 }}>
+                          <Pressable
+                            onPress={() => setBillHistoryUnit(unit)}
+                            style={{
+                              marginTop: 12,
+                              minHeight: 40,
+                              alignItems: "center",
+                              justifyContent: "center",
+                              borderRadius: 12,
+                              borderWidth: 1,
+                              borderColor: colors.border,
+                              backgroundColor: colors.card,
+                            }}
+                          >
+                            <Text style={{ color: colors.primary, fontFamily: "Poppins_600SemiBold", fontSize: 13 }}>
+                              {t("Bill history")}
+                            </Text>
+                          </Pressable>
+                          <View style={{ flexDirection: "row", gap: 8, marginTop: 8 }}>
                             <Pressable
                               onPress={() => void restoreShed(unit.id)}
                               style={{
@@ -1123,6 +1172,88 @@ export default function FarmRecordsScreen() {
           </Pressable>
         </View>
       </FormModal>
+
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setBillHistoryUnit(null)}
+        transparent
+        visible={Boolean(billHistoryUnit)}
+      >
+        <View
+          style={{
+            flex: 1,
+            justifyContent: "flex-end",
+            backgroundColor: "rgba(0,0,0,0.45)",
+          }}
+        >
+          <View
+            style={{
+              maxHeight: "70%",
+              borderTopLeftRadius: 20,
+              borderTopRightRadius: 20,
+              backgroundColor: colors.card,
+              padding: 20,
+            }}
+          >
+            <Text style={{ color: colors.primary, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
+              {t("Bill history")}
+            </Text>
+            {billHistoryUnit ? (
+              <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 13 }}>
+                {billHistoryUnit.name}
+                {billHistoryUnit.farm_name ? ` · ${billHistoryUnit.farm_name}` : ""}
+              </Text>
+            ) : null}
+            <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+              {t("Read-only. Restore this shed in Bill Book to collect payment or cancel an invoice.")}
+            </Text>
+            {billHistoryQuery.isLoading ? (
+              <ActivityIndicator style={{ marginTop: 24 }} />
+            ) : billHistoryInvoices.length === 0 ? (
+              <Text style={{ marginTop: 20, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 14 }}>
+                {t("No invoices on this shed.")}
+              </Text>
+            ) : (
+              <ScrollView style={{ marginTop: 16 }} contentContainerStyle={{ paddingBottom: 12 }}>
+                {billHistoryInvoices.map(([invoiceNo, row]) => (
+                  <View
+                    key={invoiceNo}
+                    style={{
+                      marginBottom: 10,
+                      padding: 12,
+                      borderRadius: 12,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Text style={{ color: colors.primary, fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>
+                      {invoiceNo}
+                    </Text>
+                    <Text style={{ marginTop: 4, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 12 }}>
+                      {row.buyer}
+                      {row.voided ? ` · ${t("Cancelled")}` : ""}
+                      {!row.voided && row.balance > 0 ? ` · ${t("Due")} ₹${n(row.balance)}` : ""}
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
+            )}
+            <Pressable
+              onPress={() => setBillHistoryUnit(null)}
+              style={{
+                marginTop: 8,
+                minHeight: 44,
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: 12,
+                backgroundColor: colors.primary,
+              }}
+            >
+              <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 15 }}>{t("Close")}</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }

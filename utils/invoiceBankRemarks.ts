@@ -11,17 +11,16 @@ export type InvoiceBankFields = {
 const BANK_PREFIX = "BANK:";
 /** Marks a bill that was re-issued from an edited one: "REPLACES:<old invoice no>". */
 const REPLACES_PREFIX = "REPLACES:";
-/** Customer's unpaid balance on earlier bills when this bill was made: "PREV:<amount>|<bill no>,<bill no>". */
-const PREVIOUS_PREFIX = "PREV:";
-
-export type PreviousBalanceSnapshot = { amountInr: number; invoiceNos: string[] };
+/** Prior balance rolled onto this invoice: "PRIOR:PT-1:100.00|PT-2:50.00". */
+const PRIOR_PREFIX = "PRIOR:";
+/** Source invoice rolled into a collecting invoice: "ROLLED_INTO:PT-3". */
+const ROLLED_INTO_PREFIX = "ROLLED_INTO:";
 
 export function encodeInvoiceRemarks(input: {
   partyAddress?: string;
   partyContact?: string;
   bank?: InvoiceBankFields;
   replacesInvoiceNo?: string;
-  previousBalance?: PreviousBalanceSnapshot;
 }): string | null {
   const parts: string[] = [];
   if (input.partyAddress?.trim()) parts.push(input.partyAddress.trim());
@@ -38,12 +37,38 @@ export function encodeInvoiceRemarks(input: {
     if (payload.replace(/\|/g, "").length > 0) parts.push(`${BANK_PREFIX}${payload}`);
   }
   if (input.replacesInvoiceNo?.trim()) parts.push(`${REPLACES_PREFIX}${input.replacesInvoiceNo.trim()}`);
-  if (input.previousBalance && input.previousBalance.amountInr > 0) {
-    // Remarks are capped at 2000 characters by the backend: keep at most 10 bill numbers.
-    const nos = input.previousBalance.invoiceNos.slice(0, 10).join(",");
-    parts.push(`${PREVIOUS_PREFIX}${input.previousBalance.amountInr.toFixed(2)}|${nos}`);
-  }
   return parts.length ? parts.join(" · ") : null;
+}
+
+export type PriorIncludeRef = { invoiceNo: string; amountInr: number };
+
+export function parsePriorIncludes(remarks: string | null | undefined): PriorIncludeRef[] {
+  const parts = (remarks ?? "")
+    .split(" · ")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const priorPart = parts.find((part) => part.startsWith(PRIOR_PREFIX));
+  if (!priorPart) return [];
+  const body = priorPart.slice(PRIOR_PREFIX.length);
+  const out: PriorIncludeRef[] = [];
+  for (const chunk of body.split("|")) {
+    const sep = chunk.indexOf(":");
+    if (sep < 1) continue;
+    const invoiceNo = chunk.slice(0, sep).trim();
+    const amountInr = Number(chunk.slice(sep + 1));
+    if (!invoiceNo || !Number.isFinite(amountInr)) continue;
+    out.push({ invoiceNo, amountInr });
+  }
+  return out;
+}
+
+export function parseRolledIntoInvoice(remarks: string | null | undefined): string | undefined {
+  const parts = (remarks ?? "")
+    .split(" · ")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const rolled = parts.find((part) => part.startsWith(ROLLED_INTO_PREFIX));
+  return rolled ? rolled.slice(ROLLED_INTO_PREFIX.length).trim() || undefined : undefined;
 }
 
 export function parseInvoiceRemarks(remarks: string | null | undefined): {
@@ -51,7 +76,8 @@ export function parseInvoiceRemarks(remarks: string | null | undefined): {
   partyContact?: string;
   bank: InvoiceBankFields;
   replacesInvoiceNo?: string;
-  previousBalance?: PreviousBalanceSnapshot;
+  priorIncludes: PriorIncludeRef[];
+  rolledIntoInvoiceNo?: string;
 } {
   const parts = (remarks ?? "")
     .split(" · ")
@@ -59,18 +85,13 @@ export function parseInvoiceRemarks(remarks: string | null | undefined): {
     .filter(Boolean);
   const bankPart = parts.find((part) => part.startsWith(BANK_PREFIX));
   const replacesPart = parts.find((part) => part.startsWith(REPLACES_PREFIX));
-  const previousPart = parts.find((part) => part.startsWith(PREVIOUS_PREFIX));
   const other = parts.filter(
-    (part) => !part.startsWith(BANK_PREFIX) && !part.startsWith(REPLACES_PREFIX) && !part.startsWith(PREVIOUS_PREFIX),
+    (part) =>
+      !part.startsWith(BANK_PREFIX) &&
+      !part.startsWith(REPLACES_PREFIX) &&
+      !part.startsWith(PRIOR_PREFIX) &&
+      !part.startsWith(ROLLED_INTO_PREFIX),
   );
-  let previousBalance: PreviousBalanceSnapshot | undefined;
-  if (previousPart) {
-    const [amount, nos] = previousPart.slice(PREVIOUS_PREFIX.length).split("|");
-    const amountInr = Number(amount);
-    if (Number.isFinite(amountInr) && amountInr > 0) {
-      previousBalance = { amountInr, invoiceNos: (nos ?? "").split(",").map((no) => no.trim()).filter(Boolean) };
-    }
-  }
   const bank: InvoiceBankFields = {};
   if (bankPart) {
     const [holder, name, number, ifsc, upi] = bankPart.slice(BANK_PREFIX.length).split("|");
@@ -85,7 +106,8 @@ export function parseInvoiceRemarks(remarks: string | null | undefined): {
     partyContact: other[1],
     bank,
     replacesInvoiceNo: replacesPart ? replacesPart.slice(REPLACES_PREFIX.length) || undefined : undefined,
-    previousBalance,
+    priorIncludes: parsePriorIncludes(remarks),
+    rolledIntoInvoiceNo: parseRolledIntoInvoice(remarks),
   };
 }
 

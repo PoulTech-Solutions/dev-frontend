@@ -48,6 +48,7 @@ export type FarmRecordShareResult = {
 export async function shareFarmRecordOnWhatsApp(
   uri: string,
   message: string,
+  _names?: { farmName: string; shedName: string },
 ): Promise<FarmRecordShareResult> {
   const encoded = encodeURIComponent(message);
   const appUrl = `whatsapp://send?text=${encoded}`;

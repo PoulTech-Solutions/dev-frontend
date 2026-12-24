@@ -267,7 +267,7 @@ export function AppTabBar({ state, descriptors, navigation }: BottomTabBarProps)
       }}
     >
       {state.routes
-        .filter((route) => !["profile", "(farm)/billing", "(farm)/shed-book", "market-updates"].includes(route.name))
+        .filter((route) => !["profile", "(farm)/billing", "(farm)/shed-book", "(farm)/feed-formulation", "market-updates"].includes(route.name))
         .map((route) => {
           const index = state.routes.findIndex((item) => item.key === route.key);
           const { options } = descriptors[route.key];

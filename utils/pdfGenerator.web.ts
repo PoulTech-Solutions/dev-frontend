@@ -60,7 +60,15 @@ function createPdf(data: InvoiceData, footerImageDataUri: string) {
   const itemsTotal = data.items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
   const hamali = data.hamaliInr ?? 0;
   const transport = data.transportInr ?? 0;
-  const grandTotal = gst?.grand ?? itemsTotal + hamali + transport;
+  // Open balances from this farm's earlier bills, rolled into this bill by the server (part of its amount).
+  const priorLines: Array<[string, number]> = (data.priorIncludes ?? [])
+    .filter((ref) => ref.amountInr > 0)
+    .map((ref) => [`Prior balance - ${sanitizeInvoicePdfText(ref.invoiceNo)}`, ref.amountInr]);
+  if (!priorLines.length && (data.includedPriorInr ?? 0) > 0) {
+    priorLines.push(["Prior balance (this farm)", data.includedPriorInr!]);
+  }
+  const priorTotal = priorLines.reduce((sum, [, value]) => sum + value, 0);
+  const grandTotal = (gst?.grand ?? itemsTotal + hamali + transport) + priorTotal;
   const businessName = sanitizeInvoicePdfText(data.businessName?.trim() || data.sellerName);
   const ownerName = sanitizeInvoicePdfText(data.sellerName.trim() || businessName);
   const title = gst ? "TAX INVOICE" : "INVOICE";
@@ -114,7 +122,9 @@ function createPdf(data: InvoiceData, footerImageDataUri: string) {
   ];
   const payMode = data.payMode ? payModeLabel(data.payMode) || data.payMode : "";
   if (payMode) details.push(["Payment Mode", sanitizeInvoicePdfText(payMode)]);
-  if (data.receivedInr != null && !data.voided) {
+  if (data.rolledIntoInvoiceNo && !data.voided) {
+    details.push(["Payment Status", `Included in ${sanitizeInvoicePdfText(data.rolledIntoInvoiceNo)}`]);
+  } else if (data.receivedInr != null && !data.voided) {
     details.push(["Payment Status", statusLabel(paymentStatus(grandTotal, data.receivedInr))]);
   }
   if (gst) {
@@ -144,6 +154,10 @@ function createPdf(data: InvoiceData, footerImageDataUri: string) {
   textAt(pdf, sanitizeInvoicePdfText(data.customerName), left + 3, buyerY);
   buyerY += 4.5;
   setText(pdf, INK, 8);
+  if (data.customerCode) {
+    textAt(pdf, `Customer ID: ${sanitizeInvoicePdfText(data.customerCode)}`, left + 3, buyerY);
+    buyerY += 4;
+  }
   if (data.partyAddress) {
     const lines = pdf.splitTextToSize(sanitizeInvoicePdfText(data.partyAddress), mid - left - 6) as string[];
     textAt(pdf, lines, left + 3, buyerY);
@@ -258,9 +272,9 @@ function createPdf(data: InvoiceData, footerImageDataUri: string) {
 
   // Room needed under the table for the total row, summary and bank/signatory boxes (the banner sits below FOOTER_TOP).
   const showsBalance = data.receivedInr != null && data.balanceDueInr != null && data.balanceDueInr > 0;
-  const summaryRowCount = 1 + (gst ? (gst.igst > 0 ? 1 : 2) : 0) + (hamali > 0 ? 1 : 0) + (transport > 0 ? 1 : 0);
-  const previousBalance = data.previousBalanceInr && data.previousBalanceInr > 0 ? data.previousBalanceInr : 0;
-  const summaryHeight = 5 + summaryRowCount * 5 + 8 + (showsBalance ? 10 : 0) + (previousBalance ? 15 : 0) + 2;
+  const summaryRowCount =
+    1 + (gst ? (gst.igst > 0 ? 1 : 2) : 0) + (hamali > 0 ? 1 : 0) + (transport > 0 ? 1 : 0) + priorLines.length;
+  const summaryHeight = 5 + summaryRowCount * 5 + 8 + (showsBalance ? 10 : 0) + 2;
   const bankLineCount = [data.accountHolder, data.bankName, data.accountNumber, data.ifsc, data.upi].filter(Boolean).length || 1;
   const closeHeight = Math.max(34, 12 + bankLineCount * 4.4 + 14);
   const tableLimit = FOOTER_TOP - 4 - (7 + summaryHeight + closeHeight);
@@ -302,6 +316,7 @@ function createPdf(data: InvoiceData, footerImageDataUri: string) {
   }
   if (hamali > 0) summary.push(["Hamali (loading)", hamali]);
   if (transport > 0) summary.push(["Transport", transport]);
+  priorLines.forEach((line) => summary.push(line));
   const summaryX = mid + 18;
   let summaryY = summaryTop + 5;
   summary.forEach(([label, value]) => {
@@ -325,26 +340,6 @@ function createPdf(data: InvoiceData, footerImageDataUri: string) {
     textAt(pdf, "Balance due", summaryX + 2, summaryY + 1);
     textAt(pdf, money(data.balanceDueInr), right - 2, summaryY + 1, "right");
     summaryY += 5;
-  }
-  if (previousBalance) {
-    // Earlier unpaid bills of this customer: shown for information, not part of this bill's amount.
-    const thisBillDue = data.voided
-      ? 0
-      : data.balanceDueInr ?? Math.max(0, grandTotal - (data.receivedInr ?? 0));
-    setLine(pdf, [203, 213, 225], 0.2);
-    pdf.line(summaryX + 2, summaryY - 1.5, right - 2, summaryY - 1.5);
-    setText(pdf, INK, 8.5);
-    textAt(pdf, "Previous balance", summaryX + 2, summaryY + 2.5);
-    textAt(pdf, money(previousBalance), right - 2, summaryY + 2.5, "right");
-    if (data.previousBillNos?.length) {
-      setText(pdf, MUTED, 6.5);
-      const nos = data.previousBillNos.slice(0, 4).map(sanitizeInvoicePdfText).join(", ");
-      textAt(pdf, `(${nos}${data.previousBillNos.length > 4 ? " ..." : ""})`, summaryX + 2, summaryY + 5.6);
-    }
-    setText(pdf, INK, 9, "bold");
-    textAt(pdf, "Total outstanding", summaryX + 2, summaryY + 10.5);
-    textAt(pdf, money(thisBillDue + previousBalance), right - 2, summaryY + 10.5, "right");
-    summaryY += 15;
   }
 
   setText(pdf, MUTED, 7.5, "bold");

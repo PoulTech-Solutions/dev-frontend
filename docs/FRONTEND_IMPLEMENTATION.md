@@ -104,10 +104,11 @@ Opened from dashboard rate cards (eggs / culls / broilers).
 | Plan gate banner | Shown if `mitra_purchased === false` | Entitlement from `GET /me` |
 | Open record book | Navigates to shed-book | — |
 | Billing shortcut | Module option → billing | — |
-| Trash list | Restore / delete forever | `GET /mitra/units/trash` |
+| Trash list | Restore / bill history / purge | `GET /mitra/units/trash` |
+| Bill history (trashed shed) | Read-only modal | `GET /mitra/units/{unitId}/billing` |
 | Move to trash | Trash icon (after confirm) | `DELETE /mitra/units/{unitId}` |
 | Restore | Trash row | `POST /mitra/units/{unitId}/restore` |
-| Purge forever | Two-step confirm | `DELETE /mitra/units/{unitId}/purge` |
+| Purge forever | Blocked if bills exist | `DELETE /mitra/units/{unitId}/purge` → **409** `mitra_unit_billing_blocks_purge` |
 
 #### 4.2.1 Modal: Add farm unit
 
@@ -144,11 +145,13 @@ Daily payload shape is type-aware (`mitraDailyProfiles` → `data` JSON on the r
 |---|---|---|
 | Unit selector | Header / picker | `GET /mitra/units` |
 | Profit strip | Summary cards | `GET /mitra/units/{unitId}/profit-summary` |
-| Create invoice + PDF | Main composer | Live lines → `POST /mitra/units/{unitId}/billing` per line; PDF is client-side |
+| Create invoice + PDF | Main composer | `POST /mitra/units/{unitId}/billing` with customer id/code, farm prior; PDF client-side |
+| Customers / prior card | Party + farm prior lines | `GET/POST /mitra/billing-customers`, `GET /mitra/farms/{farmId}/billing-customer-prior` |
+| Cancel invoice | Void (restores rolled prior) | `POST /mitra/units/{unitId}/billing/void` |
 | CSV export | Shortcut | `GET /mitra/units/{unitId}/export?format=csv&include_daily=true` |
 | Recent sales list | **Recent sales** modal | `GET /mitra/units/{unitId}/billing` |
 | Edit sale | **Edit sale** modal | `PATCH /mitra/units/{unitId}/billing/{saleId}` |
-| Delete sale | Row action | `DELETE /mitra/units/{unitId}/billing/{saleId}` |
+| Delete sale line | Not used (audit) | API returns **409** `mitra_billing_use_void` — use void |
 | Expenses list | **Expenses** modal | `GET /mitra/units/{unitId}/expenses` |
 | Add expense | **Add expense** modal | `POST /mitra/units/{unitId}/expenses` |
 | Edit expense | **Edit expense** modal | `PATCH /mitra/units/{unitId}/expenses/{expenseId}` |
@@ -173,7 +176,7 @@ Daily payload shape is type-aware (`mitraDailyProfiles` → `data` JSON on the r
 |---|---|---|
 | Billing settings | Unit GST + HSN slabs | `GET/PUT .../billing-settings`, `GET/POST/PATCH/DELETE /mitra/gst-rate-slabs` |
 | Saved invoices | View / share PDFs | Billing list + local PDF helpers |
-| Recent sales | Browse / edit / delete sales | `GET/PATCH/DELETE .../billing` |
+| Recent sales | Browse / edit / void | `GET/PATCH .../billing`, `POST .../billing/void` |
 | Expenses | List + open add/edit | `GET/POST/PATCH/DELETE .../expenses` |
 | Edit sale | Update buyer/item/qty/rate/date | `PATCH .../billing/{saleId}` |
 | Add / Edit expense | Create or update expense | `POST` or `PATCH .../expenses` |

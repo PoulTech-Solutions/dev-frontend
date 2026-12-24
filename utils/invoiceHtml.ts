@@ -31,9 +31,20 @@ export function createInvoiceHtml(data: InvoiceData, footerImageDataUri: string)
   const hamali = data.hamaliInr ?? 0;
   const transport = data.transportInr ?? 0;
   const addonsTotal = hamali + transport;
+  const priorRows = (data.priorIncludes ?? [])
+    .map(
+      (ref) =>
+        `<tr><td class="col-num"></td><td class="col-item">Prior balance — ${escapeHtml(ref.invoiceNo)}</td><td class="col-qty"></td><td class="col-amt"></td><td class="col-amt">${money(ref.amountInr)}</td></tr>`,
+    )
+    .join("");
+  const includedPriorOnly =
+    !priorRows && (data.includedPriorInr ?? 0) > 0
+      ? `<tr><td class="col-num"></td><td class="col-item">Prior balance (this farm)</td><td class="col-qty"></td><td class="col-amt"></td><td class="col-amt">${money(data.includedPriorInr!)}</td></tr>`
+      : "";
   const addonRows =
-    hamali > 0 || transport > 0
+    hamali > 0 || transport > 0 || priorRows || includedPriorOnly
       ? [
+          priorRows || includedPriorOnly,
           hamali > 0 ? `<tr><td class="col-num"></td><td class="col-item">Hamali</td><td class="col-qty"></td><td class="col-amt"></td><td class="col-amt">${money(hamali)}</td></tr>` : "",
           transport > 0 ? `<tr><td class="col-num"></td><td class="col-item">Transport</td><td class="col-qty"></td><td class="col-amt"></td><td class="col-amt">${money(transport)}</td></tr>` : "",
         ].join("")
@@ -126,6 +137,11 @@ export function createInvoiceHtml(data: InvoiceData, footerImageDataUri: string)
             <div>
               <h2>Bill To</h2>
               <strong>${escapeHtml(data.customerName)}</strong>
+              ${
+                data.customerCode
+                  ? `<div class="muted">Customer ID: ${escapeHtml(data.customerCode)}</div>`
+                  : ""
+              }
               ${
                 data.partyAddress
                   ? `<div class="party-line">${pinIcon}<span>${escapeHtml(data.partyAddress)}</span></div>`

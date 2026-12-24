@@ -239,6 +239,9 @@ export interface BillingSale {
   hamali_inr?: number | string;
   transport_inr?: number | string;
   voided_at?: string | null;
+  billing_customer_id?: string | null;
+  included_prior_inr?: number | string;
+  customer_code?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -278,6 +281,8 @@ export interface BillingSaleCreateRequest {
   party_contact_phone?: string | null;
   party_address?: string | null;
   party_email?: string | null;
+  billing_customer_id?: string | null;
+  include_farm_prior_balance?: boolean;
 }
 
 export interface UnitBillingInventory {
@@ -288,10 +293,26 @@ export interface UnitBillingInventory {
 
 export interface BillingCustomer {
   id: string;
+  customer_code: string;
   name: string;
   contact_phone?: string | null;
   address?: string | null;
   email?: string | null;
+}
+
+export interface FarmCustomerPriorItem {
+  invoice_no: string;
+  unit_id: string;
+  sale_date: string;
+  balance_inr: number | string;
+}
+
+export interface FarmCustomerPriorBalance {
+  farm_id: string;
+  customer_id: string;
+  customer_code: string;
+  total_inr: number | string;
+  items: FarmCustomerPriorItem[];
 }
 
 export interface ExpenseItem {
@@ -788,6 +809,17 @@ export async function listBillingCustomers(params?: {
   const { data } = await api.get<{ items: BillingCustomer[]; total: number }>("/mitra/billing-customers", {
     params,
   });
+  return data;
+}
+
+export async function fetchFarmCustomerPriorBalance(
+  farmId: string,
+  customerId: string,
+): Promise<FarmCustomerPriorBalance> {
+  const { data } = await api.get<FarmCustomerPriorBalance>(
+    `/mitra/farms/${farmId}/billing-customer-prior`,
+    { params: { customer_id: customerId } },
+  );
   return data;
 }
 
