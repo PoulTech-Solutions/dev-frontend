@@ -16,6 +16,10 @@ export interface BillingPlan {
   interval: PlanInterval | string;
   trial_days: number;
   features: Record<string, unknown>;
+  /** null = unlimited */
+  farm_limit?: number | null;
+  discount_percent?: number;
+  offer_price_paise?: number;
   version?: number;
   is_active?: boolean;
   gateway_plan_id?: string | null;
@@ -40,6 +44,8 @@ export interface SubscriptionResponse {
   current_period_end: string | null;
   plan_id: string;
   cancel_at_period_end: boolean;
+  farm_limit?: number | null;
+  farms_used?: number;
 }
 
 export interface SubscriberListItem {
@@ -61,7 +67,15 @@ export interface PagedList<T> {
 }
 
 export function formatPaiseInr(paise: number) {
-  return `₹${(paise / 100).toLocaleString("en-IN")}`;
+  return `₹${(paise / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: paise % 100 ? 2 : 0,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+export function farmLimitLabel(limit: number | null | undefined) {
+  if (!limit) return "Unlimited farms";
+  return limit === 1 ? "1 farm" : `${limit} farms`;
 }
 
 export function planPeriodLabel(interval: string) {
@@ -151,6 +165,8 @@ export async function createAdminBillingPlan(body: {
   price_paise: number;
   interval: PlanInterval;
   trial_days?: number;
+  farm_limit?: number | null;
+  discount_percent?: number;
   features?: Record<string, unknown>;
   is_active?: boolean;
 }): Promise<BillingPlan> {
@@ -169,6 +185,8 @@ export async function updateAdminBillingPlan(
     name: string;
     description: string | null;
     price_paise: number;
+    farm_limit: number | null;
+    discount_percent: number;
     trial_days: number;
     features: Record<string, unknown>;
     gateway_plan_id: string | null;

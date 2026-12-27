@@ -111,6 +111,8 @@ export function useCreateBillingPlan() {
       code: string;
       name: string;
       price_paise: number;
+      farm_limit?: number | null;
+      discount_percent?: number;
       interval: PlanInterval;
       description?: string;
     }) => createAdminBillingPlan(body),
@@ -135,6 +137,8 @@ export function useUpdateBillingPlan() {
         name: string;
         description: string | null;
         price_paise: number;
+      farm_limit: number | null;
+      discount_percent: number;
         trial_days: number;
         is_active: boolean;
       }>;

@@ -18,7 +18,7 @@ import {
   useUpdateBillingPlan,
 } from "../../hooks/usePlatformBilling";
 import { useAppTheme } from "../../hooks/useAppTheme";
-import { formatPaiseInr, planPeriodLabel, type BillingPlan } from "../../services/platformBillingService";
+import { farmLimitLabel, formatPaiseInr, planPeriodLabel, type BillingPlan } from "../../services/platformBillingService";
 import { StatusBanner } from "../ui/StatusBanner";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
@@ -92,12 +92,16 @@ export function PlatformBillingAdminPanel() {
   const [name, setName] = useState("Basic");
   const [priceInr, setPriceInr] = useState("999");
   const [interval, setInterval] = useState<"month" | "year">("year");
+  const [farms, setFarms] = useState("1");
+  const [offer, setOffer] = useState("");
   const [hint, setHint] = useState("");
 
   const [editPlan, setEditPlan] = useState<BillingPlan | null>(null);
   const [editName, setEditName] = useState("");
   const [editPriceInr, setEditPriceInr] = useState("");
   const [editActive, setEditActive] = useState(true);
+  const [editFarms, setEditFarms] = useState("");
+  const [editOffer, setEditOffer] = useState("");
   const [editHint, setEditHint] = useState("");
 
   const [couponCode, setCouponCode] = useState("");
@@ -157,13 +161,29 @@ export function PlatformBillingAdminPanel() {
     setEditName(plan.name);
     setEditPriceInr(String(plan.price_paise / 100));
     setEditActive(plan.is_active !== false);
+    setEditFarms(plan.farm_limit ? String(plan.farm_limit) : "");
+    setEditOffer(plan.discount_percent ? String(plan.discount_percent) : "");
     setEditHint("");
+  };
+
+  // Empty farms = unlimited, empty offer = no discount.
+  const readLimits = (farmText: string, offerText: string) => {
+    const farmLimit = farmText.trim() ? Number(farmText) : null;
+    const discount = offerText.trim() ? Number(offerText) : 0;
+    const farmsOk = farmLimit === null || (Number.isInteger(farmLimit) && farmLimit >= 1 && farmLimit <= 100);
+    const offerOk = Number.isInteger(discount) && discount >= 0 && discount <= 90;
+    return farmsOk && offerOk ? { farm_limit: farmLimit, discount_percent: discount } : null;
   };
 
   const submitPlan = () => {
     const rupees = Number(priceInr);
     if (!code.trim() || !name.trim() || !Number.isFinite(rupees) || rupees < 0) {
       setHint(t("Enter a valid plan code, name, and price."));
+      return;
+    }
+    const limits = readLimits(farms, offer);
+    if (!limits) {
+      setHint(t("Enter farms as 1–100 and offer as 0–90."));
       return;
     }
     setHint("");
@@ -173,6 +193,7 @@ export function PlatformBillingAdminPanel() {
         name: name.trim(),
         price_paise: Math.round(rupees * 100),
         interval,
+        ...limits,
         description: "Farm Mitra access",
       },
       {
@@ -189,6 +210,11 @@ export function PlatformBillingAdminPanel() {
       setEditHint(t("Enter a valid plan name and price."));
       return;
     }
+    const limits = readLimits(editFarms, editOffer);
+    if (!limits) {
+      setEditHint(t("Enter farms as 1–100 and offer as 0–90."));
+      return;
+    }
     setEditHint("");
     updatePlan.mutate(
       {
@@ -197,6 +223,7 @@ export function PlatformBillingAdminPanel() {
           name: editName.trim(),
           price_paise: Math.round(rupees * 100),
           is_active: editActive,
+          ...limits,
         },
       },
       {
@@ -493,6 +520,24 @@ export function PlatformBillingAdminPanel() {
               style={fieldStyle}
               value={priceInr}
             />
+            <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11, marginBottom: 4 }}>{t("Number of farms (empty = unlimited)")}</Text>
+            <TextInput
+              keyboardType="number-pad"
+              onChangeText={setFarms}
+              placeholder={t("e.g. 2")}
+              placeholderTextColor={colors.muted}
+              style={fieldStyle}
+              value={farms}
+            />
+            <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11, marginBottom: 4 }}>{t("Discount offer % (optional)")}</Text>
+            <TextInput
+              keyboardType="number-pad"
+              onChangeText={setOffer}
+              placeholder={t("e.g. 10")}
+              placeholderTextColor={colors.muted}
+              style={fieldStyle}
+              value={offer}
+            />
             <View style={{ flexDirection: "row", gap: 8, marginBottom: 8 }}>
               {(["year", "month"] as const).map((item) => (
                 <Pressable
@@ -568,6 +613,24 @@ export function PlatformBillingAdminPanel() {
                 style={fieldStyle}
                 value={editPriceInr}
               />
+              <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11, marginBottom: 4 }}>{t("Number of farms (empty = unlimited)")}</Text>
+            <TextInput
+              keyboardType="number-pad"
+              onChangeText={setEditFarms}
+              placeholder={t("e.g. 2")}
+              placeholderTextColor={colors.muted}
+              style={fieldStyle}
+              value={editFarms}
+            />
+            <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11, marginBottom: 4 }}>{t("Discount offer % (optional)")}</Text>
+            <TextInput
+              keyboardType="number-pad"
+              onChangeText={setEditOffer}
+              placeholder={t("e.g. 10")}
+              placeholderTextColor={colors.muted}
+              style={fieldStyle}
+              value={editOffer}
+            />
               <Pressable
                 accessibilityRole="checkbox"
                 accessibilityState={{ checked: editActive }}
@@ -632,7 +695,11 @@ export function PlatformBillingAdminPanel() {
                 <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>({plan.code})</Text>
               </Text>
               <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 12 }}>
-                {formatPaiseInr(plan.price_paise)} {t(planPeriodLabel(String(plan.interval)))}
+                {t(farmLimitLabel(plan.farm_limit))} · {formatPaiseInr(plan.price_paise)}{" "}
+                {t(planPeriodLabel(String(plan.interval)))}
+                {plan.discount_percent
+                  ? ` · ${plan.discount_percent}% ${t("OFF")} → ${formatPaiseInr(plan.offer_price_paise ?? plan.price_paise)}`
+                  : ""}
                 {plan.is_active === false ? ` · ${t("Inactive")}` : ""}
               </Text>
               <Pressable

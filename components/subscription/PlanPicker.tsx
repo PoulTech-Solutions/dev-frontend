@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useAppTheme } from "../../hooks/useAppTheme";
 import {
+  farmLimitLabel,
   formatPaiseInr,
   planPeriodLabel,
   type BillingPlan,
@@ -23,10 +24,10 @@ function toneFor(code: string, index: number) {
 }
 
 function featureLines(plan: BillingPlan): string[] {
+  const farms = farmLimitLabel(plan.farm_limit);
   const lines = planFeatureLines(plan.features, 5);
-  if (lines.length) return lines;
-  if (plan.description) return [plan.description];
-  return ["Farm Mitra access"];
+  if (lines.length) return [farms, ...lines];
+  return [farms, "Farm Mitra access"];
 }
 
 /** Local demo plans (mock auth) — same UX as API plans. */
@@ -95,8 +96,27 @@ export function PlanPicker({
                   </Text>
                 </View>
                 <View style={{ alignItems: "flex-end" }}>
+                  {plan.discount_percent ? (
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                      <Text
+                        style={{
+                          color: colors.muted,
+                          fontFamily: "Poppins_400Regular",
+                          fontSize: 12,
+                          textDecorationLine: "line-through",
+                        }}
+                      >
+                        {formatPaiseInr(plan.price_paise)}
+                      </Text>
+                      <View style={{ borderRadius: 6, backgroundColor: "#DC2626", paddingHorizontal: 6, paddingVertical: 2 }}>
+                        <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 10 }}>
+                          {plan.discount_percent}% {t("OFF")}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
                   <Text style={{ color: colors.ink, fontFamily: "Poppins_700Bold", fontSize: 18 }}>
-                    {formatPaiseInr(plan.price_paise)}
+                    {formatPaiseInr(plan.offer_price_paise ?? plan.price_paise)}
                   </Text>
                   <Text style={{ color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11 }}>
                     {t(planPeriodLabel(String(plan.interval)))}

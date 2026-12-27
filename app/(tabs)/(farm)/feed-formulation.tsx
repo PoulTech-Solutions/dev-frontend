@@ -1,7 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { BillBookOverlaySelect } from "../../../components/mitra/BillBookOverlaySelect";
@@ -25,6 +25,7 @@ import {
 import { useAuthStore } from "../../../store/useAuthStore";
 import { formatMitraUserMessage } from "../../../utils/apiErrors";
 import {
+  FIXED_RAW_MATERIALS,
   formatInr,
   formatNum,
   formulaTotals,
@@ -43,9 +44,7 @@ const BOLD = "Poppins_700Bold";
 const DANGER = "#B91C1C";
 const AMBER = "#B45309";
 
-const RAW_ROWS = 12;
-const MED_ROWS = 8;
-const DEFAULT_RAW_NAMES = ["Maize", "Jowar"];
+const MED_ROWS = 4;
 
 type CostRange = "day" | "week" | "month";
 const RANGE_DAYS: Record<CostRange, number> = { day: 1, week: 7, month: 30 };
@@ -88,11 +87,27 @@ function cleanNumber(raw: string) {
 let rowSeq = 0;
 const newRow = (name = "", quantity = "", rate = ""): SheetRow => ({ key: `r${++rowSeq}`, name, quantity, rate });
 
-/** Saved lines first, then blank rows up to the sheet length. */
-function toRows(lines: SheetLine[] | undefined, minRows: number, defaultNames: string[] = []): SheetRow[] {
-  const rows = (lines ?? []).map((l) => newRow(l.name, String(Number(l.quantity)), String(Number(l.rate_inr))));
-  if (!lines) defaultNames.forEach((name) => rows.push(newRow(name)));
-  while (rows.length < minRows) rows.push(newRow());
+const fromLine = (l: SheetLine) => newRow(l.name, String(Number(l.quantity)), String(Number(l.rate_inr)));
+
+/** The 15 standard materials in sheet order, then any extra lines saved on the formula. */
+function toRawRows(lines: SheetLine[] = []): SheetRow[] {
+  const extra = [...lines];
+  const fixed = FIXED_RAW_MATERIALS.map(({ name, aliases = [] }) => {
+    const names = [name.toLowerCase(), ...aliases];
+    const at = extra.findIndex((l) => names.includes(l.name.trim().toLowerCase()));
+    const line = at >= 0 ? extra.splice(at, 1)[0] : undefined;
+    return {
+      ...newRow(name, line ? String(Number(line.quantity)) : "", line ? String(Number(line.rate_inr)) : ""),
+      fixed: true,
+    };
+  });
+  return [...fixed, ...extra.map(fromLine)];
+}
+
+/** Saved medicines first, then blank rows up to the sheet length. */
+function toMedRows(lines: SheetLine[] = []): SheetRow[] {
+  const rows = lines.map(fromLine);
+  while (rows.length < MED_ROWS) rows.push(newRow());
   return rows;
 }
 
@@ -118,6 +133,15 @@ export default function FeedFormulationScreen() {
   // ---- farm + shed selection -----------------------------------------------
   const farmsQuery = useMitraFarms(enabled);
   const farms = useMemo(() => farmsQuery.data?.items ?? [], [farmsQuery.data]);
+  // The tab stays mounted, so reload on return: new sheds and new feed entries show at once.
+  const refetchFarms = farmsQuery.refetch;
+  useFocusEffect(
+    useCallback(() => {
+      if (!enabled) return;
+      void refetchFarms();
+      void queryClient.invalidateQueries({ queryKey: ["mitra", "feed-cost"] });
+    }, [enabled, refetchFarms, queryClient]),
+  );
   const [farmId, setFarmId] = useState<string | null>(null);
   const [unitId, setUnitId] = useState<string | null>(null);
   useEffect(() => {
@@ -141,8 +165,8 @@ export default function FeedFormulationScreen() {
   const today = isoOf(new Date());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [effectiveFrom, setEffectiveFrom] = useState(isoToDisplay(today));
-  const [rawRows, setRawRows] = useState<SheetRow[]>(() => toRows(undefined, RAW_ROWS, DEFAULT_RAW_NAMES));
-  const [medRows, setMedRows] = useState<SheetRow[]>(() => toRows(undefined, MED_ROWS));
+  const [rawRows, setRawRows] = useState<SheetRow[]>(() => toRawRows());
+  const [medRows, setMedRows] = useState<SheetRow[]>(() => toMedRows());
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [messageIsError, setMessageIsError] = useState(false);
@@ -151,8 +175,8 @@ export default function FeedFormulationScreen() {
   const loadFormula = (formula: FeedFormula | null) => {
     setEditingId(formula?.id ?? null);
     setEffectiveFrom(isoToDisplay(formula?.effective_from ?? today));
-    setRawRows(formula ? toRows(formula.raw_materials, RAW_ROWS) : toRows(undefined, RAW_ROWS, DEFAULT_RAW_NAMES));
-    setMedRows(toRows(formula?.medicines, MED_ROWS));
+    setRawRows(toRawRows(formula?.raw_materials));
+    setMedRows(toMedRows(formula?.medicines));
     setConfirmDelete(false);
     setMessage("");
   };
@@ -188,8 +212,8 @@ export default function FeedFormulationScreen() {
     },
     onSuccess: (saved) => {
       setEditingId(saved.id);
-      setRawRows(toRows(saved.raw_materials, RAW_ROWS));
-      setMedRows(toRows(saved.medicines, MED_ROWS));
+      setRawRows(toRawRows(saved.raw_materials));
+      setMedRows(toMedRows(saved.medicines));
       setMessage(t("Formula saved."));
       setMessageIsError(false);
       invalidate();
@@ -278,16 +302,34 @@ export default function FeedFormulationScreen() {
         return (
           <View key={row.key} style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
             <Text style={{ width: 20, color: colors.muted, fontFamily: MEDIUM, fontSize: 11 }}>{index + 1}</Text>
-            <TextInput
-              accessibilityLabel={`${t(title)} ${index + 1}`}
-              editable={mitraWrite}
-              maxLength={80}
-              onChangeText={(name) => patchRow(setter, row.key, { name })}
-              placeholder={t("Type name")}
-              placeholderTextColor="#94A3B8"
-              style={{ ...cell, flex: 1, minWidth: 0 }}
-              value={row.name}
-            />
+            {row.fixed ? (
+              <Text numberOfLines={2} style={{ flex: 1, minWidth: 0, color: colors.ink, fontFamily: MEDIUM, fontSize: 12 }}>
+                {t(row.name)}
+              </Text>
+            ) : (
+              <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 3 }}>
+                <TextInput
+                  accessibilityLabel={`${t(title)} ${index + 1}`}
+                  editable={mitraWrite}
+                  maxLength={80}
+                  onChangeText={(name) => patchRow(setter, row.key, { name })}
+                  placeholder={t("Type name")}
+                  placeholderTextColor="#94A3B8"
+                  style={{ ...cell, flex: 1, minWidth: 0 }}
+                  value={row.name}
+                />
+                {mitraWrite ? (
+                  <Pressable
+                    accessibilityLabel={t("Remove row")}
+                    accessibilityRole="button"
+                    hitSlop={8}
+                    onPress={() => setter((prev) => prev.filter((item) => item.key !== row.key))}
+                  >
+                    <Ionicons color={DANGER} name="close-circle-outline" size={16} />
+                  </Pressable>
+                ) : null}
+              </View>
+            )}
             <TextInput
               accessibilityLabel={`${t(opts.qtyLabel)} ${index + 1}`}
               editable={mitraWrite}
@@ -331,12 +373,12 @@ export default function FeedFormulationScreen() {
   );
 
   const summaryRows: [string, string, boolean?][] = [
-    ["A · " + t("Raw materials (kg)"), formatNum(totals.rawKg)],
-    ["B · " + t("Medicines (kg)"), formatNum(totals.medicineKg)],
-    ["C · " + t("Raw materials value"), formatInr(totals.rawValue)],
-    ["D · " + t("Medicines value"), formatInr(totals.medicineValue)],
-    [t("Total kg") + " (A + B)", formatNum(totals.totalKg)],
-    [t("Total payment") + " (C + D)", formatInr(totals.totalValue)],
+    [t("Raw materials (kg)"), formatNum(totals.rawKg)],
+    [t("Medicines (kg)"), formatNum(totals.medicineKg)],
+    [t("Raw materials value"), formatInr(totals.rawValue)],
+    [t("Medicines value"), formatInr(totals.medicineValue)],
+    [t("Total kg"), formatNum(totals.totalKg)],
+    [t("Total payment"), formatInr(totals.totalValue)],
   ];
 
   const loading = farmsQuery.isLoading || (Boolean(unitId) && formulasQuery.isLoading);
@@ -361,7 +403,7 @@ export default function FeedFormulationScreen() {
 
           <ModuleHeader
             title="Feed formulation & feed cost"
-            subtitle="Your farm and its sheds. Each shed has its own feed formula; feed cost per kg = (C + D) ÷ (A + B)."
+            subtitle="Your farm and its sheds. Each shed has its own feed formula."
             tone="amber"
           />
 
@@ -540,7 +582,7 @@ export default function FeedFormulationScreen() {
                       </Text>
                     </View>
                     <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11 }}>
-                      {t("Daily investment = Feed rate × Daily feeding (kg from each shed's record book). Tap a shed to see or edit its formula.")}
+                      {t("Tap a shed to see or edit its formula.")}
                     </Text>
                     {anyMissingFormula ? (
                       <Text style={{ marginTop: 4, color: AMBER, fontFamily: REGULAR, fontSize: 11 }}>
@@ -622,13 +664,13 @@ export default function FeedFormulationScreen() {
                   {renderTable("Raw materials", rawRows, setRawRows, {
                     qtyLabel: "Quantity (kg)",
                     grams: false,
-                    addLabel: "Add raw material row",
+                    addLabel: "Add more",
                     blank: () => newRow(),
                   })}
                   {renderTable("Medicines", medRows, setMedRows, {
                     qtyLabel: "Quantity (gm)",
                     grams: true,
-                    addLabel: "Add medicine row",
+                    addLabel: "Add more",
                     blank: () => newRow(),
                   })}
                 </View>
@@ -645,9 +687,6 @@ export default function FeedFormulationScreen() {
                     <Text style={{ flex: 1, color: "#78350F", fontFamily: BOLD, fontSize: 14 }}>{t("Feed cost (per kg)")}</Text>
                     <Text style={{ color: "#78350F", fontFamily: BOLD, fontSize: 15 }}>{formatInr(totals.ratePerKg)} / kg</Text>
                   </View>
-                  <Text style={{ color: "#92400E", fontFamily: REGULAR, fontSize: 11 }}>
-                    {t("Feed cost per kg = (C + D) ÷ (A + B). Medicine quantity is in gm and is converted to kg.")}
-                  </Text>
                 </View>
 
                 {message ? (

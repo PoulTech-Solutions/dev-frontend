@@ -322,6 +322,7 @@ export default function FarmRecordsScreen() {
           ...flockPayload,
         });
         setFarms((current) => [...current, farm]);
+        void queryClient.invalidateQueries({ queryKey: ["mitra"] });
         openFarmDetail(farm.id);
       } else {
         const farm: SavedFarm = {
@@ -335,6 +336,7 @@ export default function FarmRecordsScreen() {
         };
         await saveFarm(farm);
         setFarms((current) => [...current, farm]);
+        void queryClient.invalidateQueries({ queryKey: ["mitra"] });
         openFarmDetail(farm.id);
       }
       setFarmName("");
@@ -516,6 +518,7 @@ export default function FarmRecordsScreen() {
           ...flockPayload,
         });
         setFarms((current) => current.map((farm) => (farm.id === next.id ? next : farm)));
+        void queryClient.invalidateQueries({ queryKey: ["mitra"] });
         setSelectedId(next.id);
         setBirds("");
         setFlockForm(resetLayerFlockForm());
