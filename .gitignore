@@ -24,7 +24,7 @@ expo-env.d.ts
 # @end expo-cli
 .vercel
 .vercel/**
-vercel.json
+# vercel.json IS committed: it holds the /api proxy to Railway and the SPA fallback.
 railway.toml
 railway.json
 
