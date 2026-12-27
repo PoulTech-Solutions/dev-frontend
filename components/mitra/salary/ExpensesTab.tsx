@@ -6,7 +6,7 @@ import { createExpense, deleteExpense, updateExpense, type FarmUnit } from "../.
 import { fetchFarmSpend, type FarmExpense } from "../../../services/salaryService";
 import { cleanMoney, displayToIso, isoOf, isoToDisplay, maskDate } from "../../../utils/salaryInput";
 import { useLanguage } from "../../../utils/i18n";
-import { BOLD, Btn, Card, Chips, ConfirmBtn, ErrorText, Fields, Input, MEDIUM, SEMIBOLD, Stats, inr, useAction } from "./ui";
+import { BOLD, Btn, Card, CardHeader, Chips, ConfirmBtn, ErrorText, Fields, Input, MEDIUM, SEMIBOLD, Stats, StatusPill, inr, useAction } from "./ui";
 
 const CATEGORIES = ["Electricity", "Water", "Medicine", "Repair", "Transport", "Feed", "Rent", "Other"];
 
@@ -103,6 +103,7 @@ export function ExpensesTab({ farmId, sheds, month, canWrite, reload }: Props) {
       />
       {data.by_category.length ? (
         <Card>
+          <CardHeader icon="pie-chart-outline" title={t("Spent by category")} />
           {data.by_category.map((row) => (
             <View key={row.category} style={{ flexDirection: "row", justifyContent: "space-between" }}>
               <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 13 }}>{t(row.category)}</Text>
@@ -114,16 +115,19 @@ export function ExpensesTab({ farmId, sheds, month, canWrite, reload }: Props) {
       {canWrite && sheds.length ? (
         editing === "new" ? (
           <Card>
+            <CardHeader icon="receipt-outline" subtitle={t("Pick the shed and category, then enter who was paid and how much.")} title={t("Add expense")} />
             <ExpenseForm expense={null} onDone={() => setEditing(null)} reload={reload} sheds={sheds} />
           </Card>
         ) : (
           <View style={{ alignItems: "flex-start" }}>
-            <Btn label={t("Add expense")} onPress={() => setEditing("new")} tone="solid" />
+            <Btn icon="add-circle-outline" label={t("Add expense")} onPress={() => setEditing("new")} tone="solid" />
           </View>
         )
       ) : null}
       {data.expenses.length === 0 ? (
-        <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 13 }}>{t("No expenses entered for this month.")}</Text>
+        <Card>
+          <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 13, textAlign: "center" }}>{t("No expenses entered for this month.")}</Text>
+        </Card>
       ) : (
         data.expenses.map((item) => (
           <Card key={item.id}>
@@ -138,17 +142,21 @@ export function ExpensesTab({ farmId, sheds, month, canWrite, reload }: Props) {
                   {item.description !== item.category ? ` · ${item.description}` : ""}
                   {item.bill_no ? ` · ${t("Bill")} ${item.bill_no}` : ""}
                 </Text>
-                {Number(item.balance_inr) > 0 ? (
-                  <Text style={{ color: "#B45309", fontFamily: SEMIBOLD, fontSize: 11 }}>{t("To pay")} {inr(item.balance_inr)}</Text>
-                ) : null}
               </View>
-              <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 14 }}>{inr(item.amount_inr)}</Text>
+              <View style={{ alignItems: "flex-end", gap: 4 }}>
+                <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 14 }}>{inr(item.amount_inr)}</Text>
+                {Number(item.balance_inr) > 0 ? (
+                  <StatusPill label={`${t("To pay")} ${inr(item.balance_inr)}`} tone="partial" />
+                ) : (
+                  <StatusPill label={t("Paid")} tone="paid" />
+                )}
+              </View>
             </View>
             {editing === item.id ? (
               <ExpenseForm expense={item} onDone={() => setEditing(null)} reload={reload} sheds={sheds} />
             ) : canWrite && item.editable ? (
               <View style={{ alignItems: "flex-start" }}>
-                <Btn label={t("Edit")} onPress={() => setEditing(item.id)} />
+                <Btn icon="create-outline" label={t("Edit")} onPress={() => setEditing(item.id)} />
               </View>
             ) : null}
           </Card>

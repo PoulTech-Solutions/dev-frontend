@@ -110,10 +110,13 @@ export async function startBillingCheckout(input: {
   coupon_code?: string;
   renewal_mode?: string;
   idempotency_key?: string;
+  /** Pay part of the plan from the Refer & Earn wallet. */
+  use_wallet?: boolean;
 }): Promise<CheckoutResponse> {
   const { data } = await api.post<CheckoutResponse>("/billing/checkout", {
     plan_id: input.plan_id,
     coupon_code: input.coupon_code,
+    use_wallet: input.use_wallet ?? false,
     renewal_mode: input.renewal_mode ?? "manual",
     idempotency_key: input.idempotency_key ?? randomKey(),
   });

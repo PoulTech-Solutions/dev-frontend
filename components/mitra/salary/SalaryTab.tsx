@@ -18,7 +18,8 @@ import {
 } from "../../../services/salaryService";
 import { cleanMoney, displayToIso, isoOf, isoToDisplay, maskDate } from "../../../utils/salaryInput";
 import { useLanguage } from "../../../utils/i18n";
-import { BOLD, Btn, Card, Chips, ConfirmBtn, ErrorText, Fields, Input, MEDIUM, SEMIBOLD, Stats, inr, useAction } from "./ui";
+import { Ionicons } from "@expo/vector-icons";
+import { BOLD, Btn, Card, CardHeader, Chips, ConfirmBtn, ErrorText, Fields, Input, MEDIUM, SEMIBOLD, Stats, StatusPill, inr, useAction } from "./ui";
 
 interface Props {
   farmId: string;
@@ -197,8 +198,11 @@ function WorkerCard({ row, daysInMonth, farmId, sheds, month, canWrite, reload }
 
   return (
     <Card>
-      <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-        <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 11 }}>
+        <View style={{ width: 42, height: 42, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#F0FDF4" }}>
+          <Ionicons color="#15803D" name="person-outline" size={20} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 15 }}>{worker.name}</Text>
           <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 11 }}>
             {[worker.role, worker.unit_name ?? t("Whole farm"), `${inr(worker.monthly_salary)} / ${t("month")}`].filter(Boolean).join(" · ")}
@@ -207,11 +211,15 @@ function WorkerCard({ row, daysInMonth, farmId, sheds, month, canWrite, reload }
             <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 11 }}>{t("Left on")} {isoToDisplay(worker.left_date)}</Text>
           ) : null}
         </View>
-        <Text style={{ color: salary?.status === "paid" ? "#15803D" : "#B45309", fontFamily: SEMIBOLD, fontSize: 12 }}>{statusLabel}</Text>
+        <StatusPill
+          label={statusLabel}
+          tone={!salary ? "muted" : salary.status === "paid" ? "paid" : salary.status === "partial" ? "partial" : "pending"}
+        />
       </View>
 
       {salary ? (
         <Stats
+          inset
           items={[
             [t("Days paid"), `${Number(salary.days_paid)} / ${daysInMonth}`],
             [t("Net salary"), inr(salary.net_payable_inr)],
@@ -228,12 +236,12 @@ function WorkerCard({ row, daysInMonth, farmId, sheds, month, canWrite, reload }
 
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
         {canWrite && row.payable_days > 0 && !futureMonth ? (
-          <Btn label={salary ? t("Edit salary") : t("Make salary")} onPress={() => open("salary")} tone={salary ? "plain" : "solid"} />
+          <Btn icon={salary ? "create-outline" : "calculator-outline"} label={salary ? t("Edit salary") : t("Make salary")} onPress={() => open("salary")} tone={salary ? "plain" : "solid"} />
         ) : null}
-        {canWrite && salary && Number(salary.balance_inr) > 0 ? <Btn label={t("Pay")} onPress={() => open("pay")} tone="solid" /> : null}
-        {canWrite && !worker.left_date ? <Btn label={t("Give advance")} onPress={() => open("advance")} /> : null}
-        <Btn label={t("Payments")} onPress={() => open("history")} />
-        {canWrite ? <Btn label={t("Edit worker")} onPress={() => open("worker")} /> : null}
+        {canWrite && salary && Number(salary.balance_inr) > 0 ? <Btn icon="cash-outline" label={t("Pay")} onPress={() => open("pay")} tone="solid" /> : null}
+        {canWrite && !worker.left_date ? <Btn icon="arrow-up-circle-outline" label={t("Give advance")} onPress={() => open("advance")} /> : null}
+        <Btn icon="time-outline" label={t("Payments")} onPress={() => open("history")} />
+        {canWrite ? <Btn icon="person-circle-outline" label={t("Edit worker")} onPress={() => open("worker")} /> : null}
       </View>
 
       {panel === "salary" ? (
@@ -325,17 +333,19 @@ export function SalaryTab(props: Props) {
       {canWrite ? (
         adding ? (
           <Card>
-            <Text style={{ color: colors.ink, fontFamily: BOLD, fontSize: 15 }}>{t("Add worker")}</Text>
+            <CardHeader icon="person-add-outline" subtitle={t("Name, monthly salary and joining date. The shed is optional.")} title={t("Add worker")} />
             <WorkerForm farmId={farmId} onDone={() => setAdding(false)} reload={reload} sheds={sheds} worker={null} />
           </Card>
         ) : (
           <View style={{ alignItems: "flex-start" }}>
-            <Btn label={t("Add worker")} onPress={() => setAdding(true)} tone="solid" />
+            <Btn icon="person-add-outline" label={t("Add worker")} onPress={() => setAdding(true)} tone="solid" />
           </View>
         )
       ) : null}
       {data.rows.length === 0 ? (
-        <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 13 }}>{t("No workers yet. Add the people you pay a salary to.")}</Text>
+        <Card>
+          <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 13, textAlign: "center" }}>{t("No workers yet. Add the people you pay a salary to.")}</Text>
+        </Card>
       ) : (
         data.rows.map((row) => <WorkerCard key={`${row.worker.id}-${month}`} {...props} daysInMonth={data.days_in_month} row={row} />)
       )}

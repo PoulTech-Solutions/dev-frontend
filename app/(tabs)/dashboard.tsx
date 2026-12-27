@@ -117,18 +117,68 @@ function SectionCard({
   title,
   subtitle,
   tone = "green",
+  comingSoon = false,
   children,
 }: {
   title: string;
   subtitle?: string;
   tone?: CardTone;
+  /** Shows a faded, non-clickable preview with a "Coming soon" note on top. */
+  comingSoon?: boolean;
   children: ReactNode;
 }) {
   return (
     <MainCard tone={tone}>
       <SectionTitle subtitle={subtitle} title={title} tone={tone} />
-      {children}
+      {comingSoon ? <ComingSoonPreview>{children}</ComingSoonPreview> : children}
     </MainCard>
+  );
+}
+
+function ComingSoonPreview({ children }: { children: ReactNode }) {
+  const { t } = useLanguage();
+  const { colors, isDark } = useAppTheme();
+  return (
+    <View style={{ position: "relative" }}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none" style={{ opacity: 0.35 }}>
+        {children}
+      </View>
+      <View
+        accessibilityLabel={t("Coming soon")}
+        accessibilityRole="text"
+        style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, alignItems: "center", justifyContent: "center", padding: 16 }}
+      >
+        <View
+          style={{
+            maxWidth: 300,
+            alignItems: "center",
+            borderRadius: 20,
+            borderWidth: 1,
+            borderColor: colors.line,
+            backgroundColor: isDark ? "rgba(15,23,42,0.92)" : "rgba(255,255,255,0.94)",
+            paddingHorizontal: 20,
+            paddingVertical: 18,
+            shadowColor: "#0F172A",
+            shadowOpacity: 0.12,
+            shadowRadius: 16,
+            shadowOffset: { width: 0, height: 6 },
+            elevation: 4,
+          }}
+        >
+          <View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: "#FEF3C7" }}>
+            <Ionicons color="#B45309" name="time-outline" size={22} />
+          </View>
+          <View style={{ marginTop: 10, borderRadius: 999, backgroundColor: "#F0FDF4", borderWidth: 1, borderColor: "#86EFAC", paddingHorizontal: 12, paddingVertical: 3 }}>
+            <Text style={{ color: "#15803D", fontFamily: "Poppins_700Bold", fontSize: 12, letterSpacing: 0.6, textTransform: "uppercase" }}>
+              {t("Coming soon")}
+            </Text>
+          </View>
+          <Text style={{ marginTop: 8, color: colors.muted, fontFamily: "Poppins_500Medium", fontSize: 12, lineHeight: 17, textAlign: "center" }}>
+            {t("We are getting this ready for you. It will be available here soon.")}
+          </Text>
+        </View>
+      </View>
+    </View>
   );
 }
 
@@ -641,7 +691,7 @@ export default function DashboardScreen() {
                 <FarmMitraModulesGrid />
               </SectionCard>
 
-              <SectionCard title="Services" subtitle="Now it is easy to find services for your poultry farm" tone="teal">
+              <SectionCard comingSoon title="Services" subtitle="Now it is easy to find services for your poultry farm" tone="teal">
                 {servicesGrid}
               </SectionCard>
             </View>
@@ -758,7 +808,7 @@ export default function DashboardScreen() {
                 })()}
               </SectionCard>
 
-              <SectionCard title="Marketplace" subtitle="Buy and sell poultry products near you" tone="blue">
+              <SectionCard comingSoon title="Marketplace" subtitle="Buy and sell poultry products near you" tone="blue">
                 <View style={{ gap: 12 }}>
                   <Pressable
                     accessibilityLabel={t("Seller")}

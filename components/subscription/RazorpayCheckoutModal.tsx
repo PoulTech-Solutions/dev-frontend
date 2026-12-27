@@ -25,6 +25,8 @@ import {
   RazorpayCheckoutError,
 } from "../../services/razorpayCheckout";
 import { useAuthStore } from "../../store/useAuthStore";
+import { useQueryClient } from "@tanstack/react-query";
+import { useWalletSummary, walletKeys } from "../../hooks/useWallet";
 import { StatusBanner } from "../ui/StatusBanner";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
@@ -35,6 +37,10 @@ type PricingBits = {
   subtotal_paise: number;
   discount_paise: number;
   tax_paise: number;
+  /** Plan price after discount + GST, before the wallet. */
+  gross_total_paise: number;
+  wallet_paise: number;
+  /** What the gateway charges. */
   total_paise: number;
 };
 
@@ -57,7 +63,16 @@ function asPricing(checkout: CheckoutResponse | null, plan: BillingPlan | null):
     typeof p.total_paise === "number"
       ? p.total_paise
       : checkout?.total_paise ?? subtotal - discount + tax;
-  return { subtotal_paise: subtotal, discount_paise: discount, tax_paise: tax, total_paise: total };
+  const wallet = typeof p.wallet_paise === "number" ? p.wallet_paise : 0;
+  const gross = typeof p.gross_total_paise === "number" ? p.gross_total_paise : total + wallet;
+  return {
+    subtotal_paise: subtotal,
+    discount_paise: discount,
+    tax_paise: tax,
+    gross_total_paise: gross,
+    wallet_paise: wallet,
+    total_paise: total,
+  };
 }
 
 /** Full-viewport overlay so checkout never scrolls with Profile content (esp. web). */
@@ -123,7 +138,17 @@ export function RazorpayCheckoutModal({
   const [phase, setPhase] = useState<"ready" | "loading_order" | "paying" | "success" | "error">("ready");
   const [checkout, setCheckout] = useState<CheckoutResponse | null>(null);
   const [error, setError] = useState("");
+  const [payWithWallet, setPayWithWallet] = useState(false);
+  const queryClient = useQueryClient();
+  const walletQuery = useWalletSummary(visible);
+  const walletBalance = walletQuery.data?.balance_paise ?? 0;
+  const walletPct = walletQuery.data?.program.wallet_max_checkout_percent ?? 0;
+  const canUseWallet = walletBalance > 0 && walletPct > 0;
   const isMockCheckout = checkout?.mock_mode !== false;
+
+  useEffect(() => {
+    if (!visible) setPayWithWallet(false);
+  }, [visible]);
 
   useEffect(() => {
     if (!visible || !plan) return;
@@ -143,6 +168,7 @@ export function RazorpayCheckoutModal({
         const order = await startBillingCheckout({
           plan_id: plan.id,
           coupon_code: couponCode?.trim() || undefined,
+          use_wallet: payWithWallet,
         });
         if (cancelled) return;
         setCheckout(order);
@@ -157,7 +183,7 @@ export function RazorpayCheckoutModal({
     return () => {
       cancelled = true;
     };
-  }, [visible, plan?.id, couponCode]);
+  }, [visible, plan?.id, couponCode, payWithWallet]);
 
   if (!plan) return null;
 
@@ -220,6 +246,7 @@ export function RazorpayCheckoutModal({
         });
       }
       setPhase("success");
+      void queryClient.invalidateQueries({ queryKey: walletKeys.all });
       setTimeout(() => {
         onSuccess();
         onClose();
@@ -323,11 +350,56 @@ export function RazorpayCheckoutModal({
             </Text>
           </View>
         ) : null}
+        {pricing.wallet_paise > 0 ? (
+          <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+            <Text style={{ color: "#A5B4CB", fontFamily: "Poppins_400Regular", fontSize: 12 }}>{t("Paid from wallet")}</Text>
+            <Text style={{ color: "#86EFAC", fontFamily: "Poppins_500Medium", fontSize: 12 }}>
+              −{formatPaiseInr(pricing.wallet_paise)}
+            </Text>
+          </View>
+        ) : null}
         <View style={{ flexDirection: "row", justifyContent: "space-between", marginTop: 4 }}>
           <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 13 }}>{t("Total payable")}</Text>
           <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_700Bold", fontSize: 13 }}>{amountLabel}</Text>
         </View>
       </View>
+
+      {canUseWallet || pricing.wallet_paise > 0 ? (
+        <Pressable
+          accessibilityLabel={t("Use wallet balance")}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: payWithWallet, disabled: phase === "loading_order" || phase === "paying" }}
+          disabled={phase === "loading_order" || phase === "paying" || phase === "success"}
+          onPress={() => setPayWithWallet((v) => !v)}
+          style={{
+            marginTop: 16,
+            flexDirection: "row",
+            alignItems: "center",
+            borderWidth: 1,
+            borderColor: payWithWallet ? "#22C55E" : "rgba(255,255,255,0.18)",
+            borderRadius: 14,
+            backgroundColor: payWithWallet ? "rgba(34,197,94,0.14)" : "rgba(255,255,255,0.06)",
+            padding: 12,
+          }}
+        >
+          <Ionicons
+            color={payWithWallet ? "#86EFAC" : "#A5B4CB"}
+            name={payWithWallet ? "checkbox" : "square-outline"}
+            size={20}
+          />
+          <View style={{ flex: 1, marginLeft: 10 }}>
+            <Text style={{ color: "#FFFFFF", fontFamily: "Poppins_600SemiBold", fontSize: 12 }}>
+              {t("Use wallet balance")}
+            </Text>
+            <Text style={{ marginTop: 2, color: "#A5B4CB", fontFamily: "Poppins_400Regular", fontSize: 11 }}>
+              {t("{amount} available · covers up to {pct}% of this plan")
+                .replace("{amount}", formatPaiseInr(walletBalance))
+                .replace("{pct}", String(walletPct))}
+            </Text>
+          </View>
+          {phase === "loading_order" ? <ActivityIndicator color="#FFFFFF" size="small" /> : null}
+        </Pressable>
+      ) : null}
 
       {isMockCheckout ? (
         <View
@@ -630,7 +702,9 @@ export function RazorpayCheckoutModal({
                 ? pricing.tax_paise > 0
                   ? `${t("Plan price")} ${formatPaiseInr(pricing.subtotal_paise - pricing.discount_paise)} + ${t("GST")}${
                       gstPct > 0 ? ` ${gstPct}%` : ""
-                    } = ${t("Total payable")} ${amountLabel}. ${t("No real money is charged in test mode.")}`
+                    }${pricing.wallet_paise > 0 ? ` − ${t("Wallet")} ${formatPaiseInr(pricing.wallet_paise)}` : ""} = ${t(
+                      "Total payable",
+                    )} ${amountLabel}. ${t("No real money is charged in test mode.")}`
                   : t("No real money is charged in test mode.")
                 : t("Payment is processed securely by Razorpay.")}
             </Text>

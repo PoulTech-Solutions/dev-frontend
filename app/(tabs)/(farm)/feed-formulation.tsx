@@ -43,6 +43,9 @@ const SEMIBOLD = "Poppins_600SemiBold";
 const BOLD = "Poppins_700Bold";
 const DANGER = "#B91C1C";
 const AMBER = "#B45309";
+/** Same accent as Bill Book and the rest of Farm Mitra. */
+const GREEN = "#15803D";
+const GREEN_SOFT = "#F0FDF4";
 
 const MED_ROWS = 4;
 
@@ -117,7 +120,7 @@ export default function FeedFormulationScreen() {
   const { width } = useAppLayout();
   const { colors, isDark } = useAppTheme();
   const { t } = useLanguage();
-  const pageBg = pageToneColor("amber", isDark, colors.page);
+  const pageBg = pageToneColor("navy", isDark, colors.page);
   const contentWidth = Math.min(width - 36, 1120);
   const isWide = width >= 900;
 
@@ -265,19 +268,19 @@ export default function FeedFormulationScreen() {
   };
 
   // ---- styles ---------------------------------------------------------------
-  const card = { borderWidth: 1, borderColor: colors.line, borderRadius: 18, backgroundColor: colors.card, padding: 14 } as const;
+  const card = { borderWidth: 1, borderColor: colors.line, borderRadius: 22, backgroundColor: colors.card, padding: 20 } as const;
   const field = {
-    minHeight: 46,
+    minHeight: 50,
     borderWidth: 1,
     borderColor: colors.line,
-    borderRadius: 12,
+    borderRadius: 14,
     backgroundColor: colors.cardSoft,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     color: colors.ink,
     fontFamily: REGULAR,
     fontSize: 13,
   } as const;
-  const cell = { ...field, minHeight: 36, borderRadius: 8, paddingHorizontal: 7, fontSize: 12 } as const;
+  const cell = { ...field, minHeight: 38, borderRadius: 10, paddingHorizontal: 8, fontSize: 12 } as const;
   const numW = isWide ? 96 : 62;
   const valW = isWide ? 104 : 70;
   const headText = { color: colors.muted, fontFamily: SEMIBOLD, fontSize: 10 } as const;
@@ -289,7 +292,7 @@ export default function FeedFormulationScreen() {
     opts: { qtyLabel: string; grams: boolean; addLabel: string; blank: () => SheetRow },
   ) => (
     <View style={{ flex: 1, gap: 6 }}>
-      <Text style={{ color: AMBER, fontFamily: BOLD, fontSize: 14, textAlign: "center" }}>{t(title)}</Text>
+      <Text style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 14 }}>{t(title)}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingBottom: 4 }}>
         <Text style={{ ...headText, width: 20 }}>{t("S.No")}</Text>
         <Text style={{ ...headText, flex: 1 }}>{t(title === "Medicines" ? "Medicine" : "Raw materials")}</Text>
@@ -363,10 +366,11 @@ export default function FeedFormulationScreen() {
         <Pressable
           accessibilityRole="button"
           onPress={() => setter((prev) => [...prev, opts.blank()])}
-          style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 4, minHeight: 32, paddingHorizontal: 10, borderRadius: 10, backgroundColor: colors.cardSoft }}
+          className="cursor-pointer"
+          style={{ alignSelf: "flex-start", flexDirection: "row", alignItems: "center", gap: 5, minHeight: 34, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.card }}
         >
-          <Ionicons color={colors.ink} name="add-circle-outline" size={14} />
-          <Text style={{ color: colors.ink, fontFamily: MEDIUM, fontSize: 12 }}>{t(opts.addLabel)}</Text>
+          <Ionicons color={GREEN} name="add-circle-outline" size={15} />
+          <Text style={{ color: GREEN, fontFamily: SEMIBOLD, fontSize: 12 }}>{t(opts.addLabel)}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -404,7 +408,7 @@ export default function FeedFormulationScreen() {
           <ModuleHeader
             title="Feed formulation & feed cost"
             subtitle="Your farm and its sheds. Each shed has its own feed formula."
-            tone="amber"
+            tone="navy"
           />
 
           {isCustomer ? (
@@ -435,8 +439,8 @@ export default function FeedFormulationScreen() {
               <View style={{ ...card, gap: 12 }}>
                 <View style={{ flexDirection: isWide ? "row" : "column", gap: 10, alignItems: isWide ? "center" : "stretch" }}>
                   <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 10 }}>
-                    <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: "#FEF3C7", alignItems: "center", justifyContent: "center" }}>
-                      <Ionicons color={AMBER} name="home-outline" size={20} />
+                    <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: "#EFF6FF", alignItems: "center", justifyContent: "center" }}>
+                      <Ionicons color="#1D4ED8" name="home-outline" size={20} />
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={{ color: colors.muted, fontFamily: MEDIUM, fontSize: 11 }}>{t("Farm")}</Text>
@@ -490,14 +494,14 @@ export default function FeedFormulationScreen() {
                           style={{
                             minHeight: 40,
                             justifyContent: "center",
-                            paddingHorizontal: 12,
-                            borderRadius: 10,
+                            paddingHorizontal: 14,
+                            borderRadius: 999,
                             borderWidth: 1,
-                            borderColor: active ? AMBER : colors.line,
-                            backgroundColor: active ? "#FEF3C7" : colors.cardSoft,
+                            borderColor: active ? GREEN : colors.line,
+                            backgroundColor: active ? GREEN_SOFT : colors.card,
                           }}
                         >
-                          <Text style={{ color: active ? "#92400E" : colors.ink, fontFamily: SEMIBOLD, fontSize: 12 }}>
+                          <Text style={{ color: active ? GREEN : colors.ink, fontFamily: SEMIBOLD, fontSize: 12 }}>
                             {range === "day" ? t("Day") : range === "week" ? t("Last 7 days") : t("Last 30 days")}
                           </Text>
                         </Pressable>
@@ -544,12 +548,12 @@ export default function FeedFormulationScreen() {
                             borderRadius: 10,
                             borderTopWidth: active ? 0 : 1,
                             borderTopColor: colors.line,
-                            backgroundColor: active ? "#FEF3C7" : "transparent",
+                            backgroundColor: active ? GREEN_SOFT : "transparent",
                           }}
                         >
                           <View style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
-                            <Ionicons color={active ? AMBER : colors.muted} name={active ? "radio-button-on" : "radio-button-off"} size={16} />
-                            <Text numberOfLines={1} style={{ flex: 1, color: active ? "#78350F" : colors.ink, fontFamily: active ? BOLD : MEDIUM, fontSize: 13 }}>
+                            <Ionicons color={active ? GREEN : colors.muted} name={active ? "radio-button-on" : "radio-button-off"} size={16} />
+                            <Text numberOfLines={1} style={{ flex: 1, color: active ? GREEN : colors.ink, fontFamily: active ? BOLD : MEDIUM, fontSize: 13 }}>
                               {item.name}
                             </Text>
                           </View>
@@ -571,7 +575,7 @@ export default function FeedFormulationScreen() {
                         </Pressable>
                       );
                     })}
-                    <View style={{ flexDirection: "row", gap: 6, paddingVertical: 10, borderTopWidth: 2, borderTopColor: "#FDE68A" }}>
+                    <View style={{ flexDirection: "row", gap: 6, paddingVertical: 10, borderTopWidth: 2, borderTopColor: colors.line }}>
                       <Text style={{ flex: 1, color: colors.ink, fontFamily: BOLD, fontSize: 13 }}>{t("Total farm")}</Text>
                       <Text style={{ width: isWide ? 120 : 64 }} />
                       <Text style={{ width: isWide ? 120 : 70, textAlign: "right", color: colors.ink, fontFamily: SEMIBOLD, fontSize: 12 }}>
@@ -595,19 +599,28 @@ export default function FeedFormulationScreen() {
 
               {/* ---- Formula sheet of the selected shed ---- */}
               <View style={{ ...card, gap: 12 }}>
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                  <Text style={{ flex: 1, color: colors.ink, fontFamily: BOLD, fontSize: 15 }}>
-                    {shed.name} · {t("Feed formulation & feed costing")}
-                  </Text>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 11 }}>
+                  <View style={{ width: 42, height: 42, borderRadius: 14, backgroundColor: GREEN_SOFT, alignItems: "center", justifyContent: "center" }}>
+                    <Ionicons color={GREEN} name="flask-outline" size={20} />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={{ color: colors.primary, fontFamily: SEMIBOLD, fontSize: 14 }}>
+                      {shed.name} · {t("Feed formulation & feed costing")}
+                    </Text>
+                    <Text style={{ marginTop: 2, color: colors.muted, fontFamily: REGULAR, fontSize: 11 }}>
+                      {t("Enter raw materials and medicines. The feed cost per kg is worked out for you.")}
+                    </Text>
+                  </View>
                   {mitraWrite ? (
                     <Pressable
                       accessibilityLabel={t("New formula")}
                       accessibilityRole="button"
                       onPress={() => loadFormula(null)}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, minHeight: 34, borderRadius: 10, borderWidth: 1, borderColor: AMBER }}
+                      className="cursor-pointer"
+                      style={{ flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 14, minHeight: 40, borderRadius: 12, borderWidth: 1, borderColor: GREEN, backgroundColor: GREEN_SOFT }}
                     >
-                      <Ionicons color={AMBER} name="add" size={16} />
-                      <Text style={{ color: AMBER, fontFamily: SEMIBOLD, fontSize: 12 }}>{t("New formula")}</Text>
+                      <Ionicons color={GREEN} name="add" size={16} />
+                      <Text style={{ color: GREEN, fontFamily: SEMIBOLD, fontSize: 12 }}>{t("New formula")}</Text>
                     </Pressable>
                   ) : null}
                 </View>
@@ -623,15 +636,15 @@ export default function FeedFormulationScreen() {
                           accessibilityState={{ selected: active }}
                           onPress={() => loadFormula(formula)}
                           style={{
-                            borderRadius: 12,
+                            borderRadius: 14,
                             borderWidth: 1,
-                            borderColor: active ? AMBER : colors.line,
-                            backgroundColor: active ? "#FEF3C7" : colors.cardSoft,
-                            paddingHorizontal: 10,
-                            paddingVertical: 6,
+                            borderColor: active ? GREEN : colors.line,
+                            backgroundColor: active ? GREEN_SOFT : colors.card,
+                            paddingHorizontal: 12,
+                            paddingVertical: 7,
                           }}
                         >
-                          <Text style={{ color: active ? "#92400E" : colors.ink, fontFamily: SEMIBOLD, fontSize: 12 }}>
+                          <Text style={{ color: active ? GREEN : colors.ink, fontFamily: SEMIBOLD, fontSize: 12 }}>
                             {t("From")} {isoToDisplay(formula.effective_from)}
                           </Text>
                           <Text style={{ color: colors.muted, fontFamily: REGULAR, fontSize: 11 }}>
@@ -676,16 +689,16 @@ export default function FeedFormulationScreen() {
                 </View>
 
                 {/* A, B, C, D, totals and feed cost per kg */}
-                <View style={{ borderRadius: 14, backgroundColor: "#FFFBEB", borderWidth: 1, borderColor: "#FDE68A", padding: 12, gap: 6 }}>
+                <View style={{ borderRadius: 18, backgroundColor: GREEN_SOFT, borderWidth: 1, borderColor: "#BBF7D0", padding: 16, gap: 8 }}>
                   {summaryRows.map(([label, value]) => (
                     <View key={label} style={{ flexDirection: "row", justifyContent: "space-between", gap: 8 }}>
-                      <Text style={{ flex: 1, color: "#92400E", fontFamily: MEDIUM, fontSize: 13 }}>{label}</Text>
-                      <Text style={{ color: "#92400E", fontFamily: SEMIBOLD, fontSize: 13 }}>{value}</Text>
+                      <Text style={{ flex: 1, color: "#166534", fontFamily: MEDIUM, fontSize: 13 }}>{label}</Text>
+                      <Text style={{ color: "#166534", fontFamily: SEMIBOLD, fontSize: 13 }}>{value}</Text>
                     </View>
                   ))}
-                  <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8, borderTopWidth: 1, borderTopColor: "#FDE68A", paddingTop: 6 }}>
-                    <Text style={{ flex: 1, color: "#78350F", fontFamily: BOLD, fontSize: 14 }}>{t("Feed cost (per kg)")}</Text>
-                    <Text style={{ color: "#78350F", fontFamily: BOLD, fontSize: 15 }}>{formatInr(totals.ratePerKg)} / kg</Text>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", gap: 8, borderTopWidth: 1, borderTopColor: "#BBF7D0", paddingTop: 8 }}>
+                    <Text style={{ flex: 1, color: "#14532D", fontFamily: BOLD, fontSize: 14 }}>{t("Feed cost (per kg)")}</Text>
+                    <Text style={{ color: "#14532D", fontFamily: BOLD, fontSize: 16 }}>{formatInr(totals.ratePerKg)} / kg</Text>
                   </View>
                 </View>
 

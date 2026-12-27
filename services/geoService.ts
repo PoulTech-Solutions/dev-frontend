@@ -30,9 +30,33 @@ export interface GeoNameListResponse {
   items: GeoNameItem[];
 }
 
+/**
+ * Turn what the user typed into a query the server accepts.
+ * The API only takes 3–6 digits starting 1–9, or a place name (letters, space . ' -, 2–80 chars);
+ * anything else (leading 0, 7+ digits, commas, brackets, mixed digits and letters) used to come back as 422.
+ */
+export function pincodeSearchQuery(raw: string): string | null {
+  const text = raw.trim();
+  const digits = text.replace(/\D/g, "");
+  if (digits.length >= 3) {
+    const pin = digits.slice(0, 6);
+    return /^[1-9]/.test(pin) ? pin : null;
+  }
+  const place = text
+    .replace(/[^A-Za-z .'-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[^A-Za-z]+/, "")
+    .slice(0, 80)
+    .trim();
+  return place.length >= 2 ? place : null;
+}
+
 export async function searchPincodes(q: string, limit = 15): Promise<GeoPincodeSearchResponse> {
+  const query = pincodeSearchQuery(q);
+  if (!query) return { items: [], query: q };
   const { data } = await api.get<GeoPincodeSearchResponse>("/geo/pincodes/search", {
-    params: { q, limit },
+    params: { q: query, limit: Math.min(Math.max(1, limit), 30) },
   });
   return data;
 }

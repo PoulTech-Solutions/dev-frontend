@@ -27,3 +27,6 @@ expo-env.d.ts
 vercel.json
 railway.toml
 railway.json
+
+# Local scratch (merge copies, test PDFs, archives) - never commit
+scripts/dev/

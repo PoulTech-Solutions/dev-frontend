@@ -919,7 +919,7 @@ export default function FarmRecordsScreen() {
                               justifyContent: "center",
                               borderRadius: 12,
                               borderWidth: 1,
-                              borderColor: colors.border,
+                              borderColor: colors.line,
                               backgroundColor: colors.card,
                             }}
                           >
@@ -1226,7 +1226,7 @@ export default function FarmRecordsScreen() {
                       padding: 12,
                       borderRadius: 12,
                       borderWidth: 1,
-                      borderColor: colors.border,
+                      borderColor: colors.line,
                     }}
                   >
                     <Text style={{ color: colors.primary, fontFamily: "Poppins_600SemiBold", fontSize: 14 }}>

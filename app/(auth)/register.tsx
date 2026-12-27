@@ -38,6 +38,8 @@ import {
 } from "../../utils/authValidation";
 import { LocationCascade } from "../../components/profile/LocationCascade";
 import type { GeoPincodeItem } from "../../services/geoService";
+import { normalizeReferralCode, REFERRAL_CODE_LENGTH } from "../../services/walletService";
+import { savePendingReferral } from "../../utils/pendingReferral";
 
 const ROLES: {
   id: SelfSelectedRole;
@@ -113,7 +115,7 @@ export default function RegisterScreen() {
   const router = useRouter();
   const { colors } = useAppTheme();
   const { t } = useLanguage();
-  const routeParams = useLocalSearchParams<{ email?: string; from?: string }>();
+  const routeParams = useLocalSearchParams<{ email?: string; from?: string; ref?: string }>();
   const user = useAuthStore((state) => state.user);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const completeProfile = useAuthStore((state) => state.completeProfile);
@@ -138,6 +140,9 @@ export default function RegisterScreen() {
   const [pincode, setPincode] = useState(user?.pincode ?? "");
   const [tehsil, setTehsil] = useState(user?.tehsil ?? "");
   const [otp, setOtp] = useState("");
+  const [referralCode, setReferralCode] = useState(() =>
+    normalizeReferralCode(typeof routeParams.ref === "string" ? routeParams.ref : ""),
+  );
   const [selectedRole, setSelectedRole] = useState<SelfSelectedRole>("poultry_owner");
   const [message, setMessage] = useState("");
   const [isSaving, setIsSaving] = useState(false);
@@ -260,6 +265,10 @@ export default function RegisterScreen() {
       setMessage("Passwords do not match.");
       return;
     }
+    if (referralCode && referralCode.length !== REFERRAL_CODE_LENGTH) {
+      setMessage("Referral code has 8 letters and numbers. Leave it empty if you don't have one.");
+      return;
+    }
     setIsSaving(true);
     void signupMutation
       .mutateAsync({
@@ -270,7 +279,8 @@ export default function RegisterScreen() {
         last_name: ln,
         phone: phone.replace(/\D/g, ""),
       })
-      .then((challenge) => {
+      .then(async (challenge) => {
+        if (referralCode) await savePendingReferral(email, referralCode);
         if (isSignupComplete(challenge)) {
           setMessage(challenge.message);
           router.replace(loginPathAfterSignup(email));
@@ -489,6 +499,13 @@ export default function RegisterScreen() {
                   <ProfileField autoComplete="tel" keyboardType="phone-pad" label={t("Phone number")} onChangeText={setPhone} placeholder={t("10-digit Indian mobile")} value={phone} />
                   <ProfileField autoComplete="new-password" label={t("Password")} onChangeText={setPassword} placeholder={t("At least 8 characters")} secureTextEntry value={password} />
                   <ProfileField autoComplete="new-password" label={t("Confirm password")} onChangeText={setConfirmPassword} placeholder={t("Re-enter password")} secureTextEntry value={confirmPassword} />
+                  <ProfileField
+                    autoComplete="off"
+                    label={t("Referral code (optional)")}
+                    onChangeText={(value: string) => setReferralCode(normalizeReferralCode(value))}
+                    placeholder={t("Friend's 8-letter code")}
+                    value={referralCode}
+                  />
                 </View>
                 <Text style={{ marginTop: 14, color: colors.muted, fontFamily: "Poppins_400Regular", fontSize: 11, lineHeight: 17 }}>
                   {isOtpEnabled()

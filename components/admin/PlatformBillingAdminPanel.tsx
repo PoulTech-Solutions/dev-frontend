@@ -20,6 +20,7 @@ import {
 import { useAppTheme } from "../../hooks/useAppTheme";
 import { farmLimitLabel, formatPaiseInr, planPeriodLabel, type BillingPlan } from "../../services/platformBillingService";
 import { StatusBanner } from "../ui/StatusBanner";
+import { ReferralProgramAdminPanel } from "./ReferralProgramAdminPanel";
 import { formatApiUserMessage } from "../../utils/apiErrors";
 import { useLanguage } from "../../utils/i18n";
 
@@ -51,6 +52,7 @@ type Tab =
   | "coupons"
   | "discounts"
   | "refunds"
+  | "referral"
   | "settings";
 
 const SETTINGS_KEY = "platform";
@@ -153,6 +155,7 @@ export function PlatformBillingAdminPanel() {
     { key: "discounts", label: t("Discounts"), show: canDiscount },
     { key: "refunds", label: t("Refunds"), show: canRequestRefund || canApproveRefund },
     { key: "leads", label: t("Leads"), show: canLeads },
+    { key: "referral", label: t("Refer & Earn"), show: canSettings || canDiscount },
     { key: "settings", label: t("Settings"), show: canSettings },
   ];
 
@@ -1035,6 +1038,8 @@ export function PlatformBillingAdminPanel() {
           ))}
         </View>
       ) : null}
+
+      {tab === "referral" && (canSettings || canDiscount) ? <ReferralProgramAdminPanel /> : null}
 
       {tab === "settings" && canSettings ? (
         <View style={{ gap: 12 }}>

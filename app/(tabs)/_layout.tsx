@@ -3,6 +3,7 @@ import { Redirect, Tabs } from "expo-router";
 import { AppMobileHeader, AppTabBar } from "../../components/navigation/AppTabBar";
 import { AppBootScreen } from "../../components/ui/AppBootScreen";
 import { useAppLayout } from "../../hooks/useAppLayout";
+import { useApplyPendingReferral } from "../../hooks/useWallet";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useLanguage } from "../../utils/i18n";
 
@@ -11,6 +12,7 @@ export default function TabLayout() {
   const { sidebarVisible: showSidebar } = useAppLayout();
   const isHydrated = useAuthStore((state) => state.isHydrated);
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  useApplyPendingReferral();
 
   if (!isHydrated) return <AppBootScreen />;
   if (!isAuthenticated) return <Redirect href="/(auth)/login" />;

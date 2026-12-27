@@ -891,7 +891,7 @@ export default function BillingScreen() {
           invoice_no: invoiceNumber,
           sale_date: saleDate,
           buyer: customerName.trim(),
-          item: description,
+          item: description.slice(0, 120),
           quantity: qty,
           qty_unit: billUnitKey(qtyUnit),
           rate_inr: rate,
@@ -2384,6 +2384,8 @@ export default function BillingScreen() {
                       </Text>
                       <TextInput
                         accessibilityLabel={t("Customer / party name")}
+                        // Server limits (buyer max 200 chars); longer text was rejected with a 422.
+                        maxLength={200}
                         onChangeText={(value) => {
                           setCustomerName(value);
                           setSelectedCustomerId(null);
@@ -2450,6 +2452,7 @@ export default function BillingScreen() {
                       </Text>
                       <TextInput
                         accessibilityLabel={t("Address")}
+                        maxLength={500}
                         onChangeText={setPartyAddress}
                         placeholder={t("Party address")}
                         placeholderTextColor="#94A3B8"
@@ -2482,6 +2485,7 @@ export default function BillingScreen() {
                         accessibilityLabel={t("Email")}
                         autoCapitalize="none"
                         keyboardType="email-address"
+                        maxLength={254}
                         onChangeText={setPartyEmail}
                         placeholder={t("Party email (optional)")}
                         placeholderTextColor="#94A3B8"
@@ -2842,6 +2846,7 @@ export default function BillingScreen() {
                       />
                       <TextInput
                         accessibilityLabel={t("HSN")}
+                        maxLength={12}
                         onChangeText={setHsnCode}
                         placeholder={t("HSN or SAC")}
                         placeholderTextColor="#94A3B8"

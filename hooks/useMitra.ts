@@ -1,8 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-/** Route/query sometimes passes the literal string "null" — never call the API with that. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Only real server ids go into /mitra/units/{id} and /mitra/farms/{id}.
+ * Route params can be the string "null", and old offline records use ids like "shed-123";
+ * the API answers both with 422 (not a UUID), so skip the call instead.
+ */
 export function mitraUnitIdReady(unitId: string | null | undefined): unitId is string {
-  return Boolean(unitId) && unitId !== "null" && unitId !== "undefined";
+  return typeof unitId === "string" && UUID_RE.test(unitId);
 }
 import {
   createBillingSale,
@@ -243,7 +249,7 @@ export function useFarmCustomerPriorBalance(
   return useQuery({
     queryKey: ["mitra", "farm-customer-prior", farmId, customerId],
     queryFn: () => fetchFarmCustomerPriorBalance(farmId!, customerId!),
-    enabled: live && Boolean(farmId) && Boolean(customerId),
+    enabled: live && mitraUnitIdReady(farmId) && mitraUnitIdReady(customerId),
     staleTime: 15_000,
   });
 }
@@ -329,7 +335,7 @@ export function useMitraExpenses(unitId: string | null | undefined, enabled = tr
   return useQuery({
     queryKey: ["mitra", "expenses", unitId],
     queryFn: () => listExpenses(unitId!, { limit: 200 }),
-    enabled: live && Boolean(unitId),
+    enabled: live && mitraUnitIdReady(unitId),
     staleTime: 20_000,
   });
 }
@@ -391,7 +397,7 @@ export function useMitraProfit(unitId: string | null | undefined, enabled = true
   return useQuery({
     queryKey: ["mitra", "profit", unitId],
     queryFn: () => fetchProfitSummary(unitId!),
-    enabled: live && Boolean(unitId),
+    enabled: live && mitraUnitIdReady(unitId),
     staleTime: 20_000,
   });
 }
@@ -401,7 +407,7 @@ export function useMitraHatcheryBatches(unitId: string | null | undefined, enabl
   return useQuery({
     queryKey: ["mitra", "hatchery", unitId],
     queryFn: () => listHatcheryBatches(unitId!, { limit: 100 }),
-    enabled: live && Boolean(unitId),
+    enabled: live && mitraUnitIdReady(unitId),
     staleTime: 20_000,
   });
 }
@@ -456,7 +462,7 @@ export function useMitraBillingSettings(unitId: string | null | undefined, enabl
   return useQuery({
     queryKey: ["mitra", "billing-settings", unitId],
     queryFn: () => getBillingSettings(unitId!),
-    enabled: live && Boolean(unitId),
+    enabled: live && mitraUnitIdReady(unitId),
     staleTime: 30_000,
   });
 }
