@@ -65,13 +65,13 @@ The app's screens are populated with demo/sample data so you can preview the mai
 
 In development, the API defaults to `http://localhost:8000/api/v1` and mock auth stays **off** unless you set `EXPO_PUBLIC_USE_MOCK_AUTH=true`. Copy `.env.example` to `.env`, add your Google Web client ID, and set `EXPO_PUBLIC_APP_WEB_ORIGIN` to `http://localhost:8081` (Expo web) or `http://127.0.0.1:8088` (Docker dev via `deploy/docker-compose.dev.yml`).
 
-**Docker UI (recommended with backend Compose):** from `deploy/`, run `docker compose -f docker-compose.dev.yml --env-file ..\.env up -d` → http://localhost:8088. Use `EXPO_PUBLIC_API_URL=/api/v1` so nginx proxies to the API. Workspace runbook: `../docs/LOCAL_DOCKER_RUNBOOK.md`.
+**Docker UI (recommended with backend Compose):** from `deploy/`, run `.\setup-dev-docker.ps1 -Up` (or `docker compose -f docker-compose.dev.yml --env-file ..\.env up -d`) → http://localhost:8088. Set `EXPO_PUBLIC_WEB_API_URL=/api/v1` in `.env` so nginx proxies to the API on `:8000`. Details: `deploy/README.md`. Workspace runbook: `../docs/LOCAL_DOCKER_RUNBOOK.md` (if using the PoulTech workspace).
 
 Demo farms, flock counts, products, service bookings, wallet activity, market rates, and admin reports are sample data—not live platform information. Most demo actions are previews and do not send changes to a backend. Admin rate edits are temporary. Invoices created from Billing are an exception: their PDF and invoice record are saved locally on the current device/browser for that demo user.
 
 To connect a backend, set `EXPO_PUBLIC_API_URL` to its origin. When testing from an Android emulator, use the host machine's emulator-accessible address instead of `localhost`. Connecting an API does not make endpoints available unless the backend implements them.
 
-Phone OTP sign-in is currently not part of the login flow. Google sign-in requires valid platform client IDs and matching OAuth redirect configuration; see `.env.example`.
+Email OTP is **off** by default (`EXPO_PUBLIC_OTP_ENABLED=false`) — sign in with email and password only, matching the backend. Google sign-in requires valid platform client IDs and matching OAuth redirect configuration; see `.env.example`.
 
 ## App features
 
