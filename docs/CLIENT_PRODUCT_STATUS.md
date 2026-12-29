@@ -50,7 +50,7 @@
 
 - Marketplace shop, cart, payment sheet, My Orders, sell listing  
 - Services booking (vaccination, medicine, etc.)  
-- Wallet balance & referral display  
+- Wallet balance & referral (mock-login demo only — real accounts use live `/wallet`)  
 - Feed rate card and raw-material strip on home  
 
 ### Still to complete
@@ -58,7 +58,7 @@
 - **Real Razorpay** bank / UPI checkout for Mitra plans (today: test/mock payment success)  
 - Full **marketplace** backend (catalogue, inventory, real payments, seller orders)  
 - Full **services booking** backend (assign team, status, notifications)  
-- Full **wallet** (top-up, payout, ledger)  
+- **Wallet** bank top-up / payout ledger (referral credits + pay-at-checkout with wallet balance are live on server)  
 - **Feed / raw material** live market rates  
 - Multiple **sheds under one farm unit** in live mode (today: one unit = one record book)  
 
@@ -283,7 +283,7 @@ GST on Mitra plan checkout (e.g. plan ₹999 → total with 18% GST) is already 
 
 ### Later / product decisions
 
-7. **Wallet** real money & referrals ledger  
+7. **Wallet** external top-up / payout rails (referral + subscription wallet checkout already on server)  
 8. **Multiple sheds under one farm unit** (needs product + server design)  
 9. Any extra admin reports the business may request  
 
@@ -293,7 +293,7 @@ GST on Mitra plan checkout (e.g. plan ₹999 → total with 18% GST) is already 
 
 > Farm Mitra’s **core product is live**: accounts, market rates (eggs / culls / broilers), staff rate publishing, Mitra subscription (test payments), farm units, daily records, and farm billing (sales, expenses, GST, PDF).  
 >  
-> **Marketplace, services booking, wallet, and feed rates** are available as **interactive previews** so the team and client can see the experience — they are **not** yet saving to the shared server or collecting real marketplace money.  
+> **Marketplace, services booking, and feed rates** are largely **interactive previews** (not full server-backed commerce yet). **Wallet referral credits and subscription checkout with wallet balance** use the live API; mock-login wallet UI remains demo-only.  
 >  
 > Next major step for commercial go-live of subscriptions is **switching Mitra plan payments to live Razorpay**.
 

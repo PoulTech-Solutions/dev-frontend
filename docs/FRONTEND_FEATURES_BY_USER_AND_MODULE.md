@@ -34,7 +34,7 @@ UI role: `poultry_owner` · Backend roles: `user` / `farm_owner` / `farm_member`
 | **Billing software** | Create invoice PDF, sales CRUD, expenses CRUD, profit summary, GST settings, GST slabs, CSV export | **Yes** (PDF generation is client-side) |
 | **Marketplace** | Browse demo catalogue, cart → simulated Razorpay checkout → **My orders** history; local “sell” listings | **No backend** — local/demo only (payment simulated) |
 | **Services booking** | Pick service, date/slot, list demo requests | **No backend** |
-| **Wallet** | Balance / referral UI | **No backend** — local store (+ demo constants in mock session) |
+| **Wallet** | Balance / referral UI, apply code, checkout `use_wallet` | **Yes** (`/wallet`, billing checkout); mock-auth session uses `DEMO_WALLET` only |
 
 **Owner plan gate:** Without `mitra_purchased`, create-farm is blocked; message points to purchase a plan.
 
@@ -191,8 +191,11 @@ Backend role: `staff` · UI: `admin` shell
 
 | Feature | Status |
 |---|---|
-| Balance + referral display | **Local** `useWalletStore`; mock session uses `DEMO_WALLET` |
-| Top-up / payout / ledger API | **No backend** |
+| Balance + referral display | **Live** `GET /wallet` (`walletService` / React Query); mock session uses `DEMO_WALLET` |
+| Apply referral / share link | **Live** `POST /wallet/referral/apply`; register `?ref=` + pending apply after signup |
+| Pay with wallet at subscription checkout | **Live** `use_wallet` on `POST /billing/checkout` |
+| Admin Refer & Earn programme | **Live** `GET/PUT /wallet/admin/settings` (billing settings permission) |
+| Admin wallet adjust / view user | **Live** `/wallet/admin/users/{id}` (billing permissions) |
 
 ---
 
@@ -219,7 +222,7 @@ Use this when asking “is this real data?”
 | Home **Marketplace** preview | First demo products | `DEMO_PRODUCTS` | No |
 | **Marketplace** tab | Full catalogue + cart + sell | `DEMO_PRODUCTS` + cart/local products | No |
 | **Services → Booking** | Vaccination etc. requests | Screen state + `DEMO_BOOKINGS` | No |
-| **Wallet** | Balance / referral | Local store / `DEMO_WALLET` | No |
+| **Wallet** | Balance / referral | `walletService` + hooks | **Yes** (mock-login → `DEMO_WALLET` only) |
 | Billing offline / mock user | Invoices on device | `invoiceStorage` | No Mitra calls |
 | My Farm offline / mock | Farms & sheds on device | `localRecords` | No |
 | Admin demoMode rate editors | Editable sample prices | `useAdminDemoStore.updateRate` | Not saved to API |
