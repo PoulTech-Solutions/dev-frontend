@@ -63,15 +63,15 @@ The app's screens are populated with demo/sample data so you can preview the mai
 | Poultry owner | `owner@poultech.in` | `PoultechOwner123` | Farm dashboard, records, billing, and seller tools |
 | Admin | `admin@poultech.in` | `PoultechAdmin123` | Admin overview, sample farm reports, and demo rate controls |
 
-In development, the API defaults to `http://localhost:8000/api/v1` and mock auth stays **off** unless you set `EXPO_PUBLIC_USE_MOCK_AUTH=true`. Copy `.env.example` to `.env`, add your Google Web client ID, and set `EXPO_PUBLIC_APP_WEB_ORIGIN` to `http://localhost:8081` (Expo web) or `http://127.0.0.1:8088` (Docker dev via `deploy/docker-compose.dev.yml`).
+In development, the API defaults to `http://localhost:8000/api/v1` and mock auth stays **off** unless you set `EXPO_PUBLIC_USE_MOCK_AUTH=true`. All settings are in the one committed `.env`; there is nothing to copy. Do not add `.env.production` or `.env.local`, because Expo lets them override it, and never put secrets in it (the repository is public).
 
-**Docker UI (recommended with backend Compose):** from `deploy/`, run `docker compose -f docker-compose.dev.yml --env-file ..\.env up -d` → http://localhost:8088. Use `EXPO_PUBLIC_API_URL=/api/v1` so nginx proxies to the API. Workspace runbook: `../docs/LOCAL_DOCKER_RUNBOOK.md`.
+**Docker UI (recommended with backend Compose):** from `deploy/`, run `docker compose -f docker-compose.dev.yml --env-file ..\.env up -d` → http://localhost:8088. The Docker setup calls `/api/v1` and nginx proxies it to the API. Workspace runbook: `../docs/LOCAL_DOCKER_RUNBOOK.md`.
 
 Demo farms, flock counts, products, service bookings, wallet activity, market rates, and admin reports are sample data—not live platform information. Most demo actions are previews and do not send changes to a backend. Admin rate edits are temporary. Invoices created from Billing are an exception: their PDF and invoice record are saved locally on the current device/browser for that demo user.
 
-To connect a backend, set `EXPO_PUBLIC_API_URL` to its origin. When testing from an Android emulator, use the host machine's emulator-accessible address instead of `localhost`. Connecting an API does not make endpoints available unless the backend implements them.
+Leave `EXPO_PUBLIC_API_URL` empty for the normal setup: local dev uses `localhost:8000`, and deployed web uses `/api/v1` through `vercel.json`. Set it only to use a different backend, including `/api/v1` at the end. When testing from an Android emulator, use the host machine's emulator-accessible address instead of `localhost`. Connecting an API does not make endpoints available unless the backend implements them.
 
-Phone OTP sign-in is currently not part of the login flow. Google sign-in requires valid platform client IDs and matching OAuth redirect configuration; see `.env.example`.
+Phone OTP sign-in is currently not part of the login flow. Google sign-in requires valid platform client IDs and matching OAuth redirect configuration; see `.env`.
 
 ## App features
 

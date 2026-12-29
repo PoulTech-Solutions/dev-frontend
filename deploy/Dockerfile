@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Production-like snapshot: expo export + nginx.
 #
-# Prerequisites: frontend/.env from .env.example (EXPO_PUBLIC_* baked at build time).
+# Prerequisites: the committed frontend/.env (EXPO_PUBLIC_* baked at build time).
 # Backend API must be reachable for nginx /api proxy (default host.docker.internal:8000).
 #
 # Build/run:

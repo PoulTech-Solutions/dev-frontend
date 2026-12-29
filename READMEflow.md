@@ -69,7 +69,7 @@ The main screens are populated with demo/sample UI data to make the application 
 
 The Billing demo form is prefilled to make invoice generation easy to preview. You can edit the sample values before creating the invoice. The resulting branded PDF and invoice record are saved locally and can be reopened from the saved list. Web sharing uses the browser's file-sharing feature if supported, otherwise it downloads the PDF. Native sharing uses the system share sheet. PDF labels are currently English even when the app UI is Hindi or Marathi.
 
-For backend testing, copy `.env.example` to `.env`, set `EXPO_PUBLIC_API_URL` to the backend origin, and disable mock auth with `EXPO_PUBLIC_USE_MOCK_AUTH=false` when appropriate. For Android emulators, use an address reachable from the emulator rather than `localhost`. A configured URL alone does not provide missing API endpoints.
+For backend testing, use the committed `.env` as it is: mock auth is off, and an empty `EXPO_PUBLIC_API_URL` means `http://localhost:8000/api/v1` in development. For Android emulators, use an address reachable from the emulator rather than `localhost`. A configured URL alone does not provide missing API endpoints.
 
 ## 5. Language
 

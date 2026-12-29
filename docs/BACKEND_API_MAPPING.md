@@ -3,12 +3,12 @@
 For the full **user-role → screen/modal → exact API** catalogue (Mitra, billing, admin), see [`FRONTEND_IMPLEMENTATION.md`](./FRONTEND_IMPLEMENTATION.md).  
 For a **feature inventory by user/module** and **where demo data is used**, see [`FRONTEND_FEATURES_BY_USER_AND_MODULE.md`](./FRONTEND_FEATURES_BY_USER_AND_MODULE.md).
 
-**API root:** `EXPO_PUBLIC_API_URL` → `http://localhost:8000/api/v1`
+**API root:** `EXPO_PUBLIC_API_URL`; empty means `http://localhost:8000/api/v1` in dev and same-site `/api/v1` in deployed web builds
 
-Local dev uses `http://localhost:8000/api/v1` by default (mock auth off). Copy `frontend/.env.example` → `frontend/.env` and set:
+Local dev uses `http://localhost:8000/api/v1` by default (mock auth off). Settings are in the one committed `.env`:
 
 ```env
-EXPO_PUBLIC_API_URL=http://localhost:8000/api/v1
+EXPO_PUBLIC_API_URL=
 EXPO_PUBLIC_USE_MOCK_AUTH=false
 EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=<matches backend GOOGLE_CLIENT_ID>
 EXPO_PUBLIC_GOOGLE_JS_ORIGINS=http://localhost:8081,http://127.0.0.1:8081,http://localhost:8088,http://127.0.0.1:8088
@@ -16,7 +16,7 @@ EXPO_PUBLIC_APP_WEB_ORIGIN=http://localhost:8081
 ```
 
 - **:8081** (`npm run dev:web`) — use `APP_WEB_ORIGIN` with 8081; restart dev after `.env` edits.
-- **:8088** (Docker static) — set `APP_WEB_ORIGIN=http://127.0.0.1:8088` in `.env` before `docker compose --env-file ../.env up --build`, or use `frontend/.env.production` / `env.production.example` as a template.
+- **:8088** (Docker static) — set `APP_WEB_ORIGIN=http://127.0.0.1:8088` in `.env` before `docker compose --env-file ../.env up --build`.
 
 ## Geo (India pincode)
 
